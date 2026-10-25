@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.dfir/
+.report_cache/
+*.db
+*.db-wal
+*.db-shm

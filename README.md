@@ -1,0 +1,122 @@
+# dfir-orchestrator
+
+ARTEX 구조를 참고한 **DFIR 멀티에이전트 오케스트레이션** Claude Code 플러그인.
+악성코드 분석 + 디지털 포렌식 + 위협 헌팅을 역할별 서브에이전트로 나누고, 독립된 **총괄 판정(Judge)** 이 모든 결과를
+검증한 뒤, **보고서 에이전트**가 기존 보고서와 같은 형식의 한국어 PDF 를 만든다. FlareVM MCP 와 REA 를 도구로 쓴다.
+
+```
+사람 ⇄ Planner(메인 세션, dfir-orchestration 스킬)
+          │ intent_id 만 전달 (결과 본문은 넘기지 않음)
+          ▼
+   ┌──────────┬────────────────┬─────────────────┬────────────┬───────────────┐
+   │ triage   │ malware-static │ malware-dynamic │ forensics  │ threat-hunter │   작업 에이전트
+   └────┬─────┴───────┬────────┴────────┬────────┴─────┬──────┴───────┬───────┘
+        │ 쓰기/읽기    │                 │              │              │
+        ▼             ▼                 ▼              ▼              ▼
+   ┌──────────────────────── 공유 상태: dfir-orchestrator MCP (SQLite) ──────────────────────┐
+   │ 엔티티 그래프(호스트·파일·프로세스·IOC) ⇄ 앵커 ⇄ 탐색 그래프(goal·intent·fact·finding·unknown) │
+   │ 실행 trace(전문 검색) · 통합 타임라인 · 아티팩트(캡처·YARA·Sigma) · 환경 변경 기록              │
+   └───────────────────────────────▲──────────────────────────────────▲──────────────────┘
+                                   │ 판정만                            │ 번들 내보내기
+                              dfir-judge                         dfir-reporter → PDF
+```
+
+## 에이전트 간 정보 공유
+
+서브에이전트는 서로 직접 대화하지 않는다. 모두가 같은 공유 상태를 읽고 쓴다(ARTEX 와 같은 blackboard 방식).
+
+| 경로 | 쓰는 쪽 | 읽는 쪽 | 예 |
+|---|---|---|---|
+| 그래프 (fact / finding / entity) | 작업 에이전트 | 모든 에이전트 | 정적: "RC4 키 위치 0x1000A3F0" → 동적이 그 주소에 Frida 훅 |
+| 실행 trace 검색 | 작업 에이전트 (`log_trace`) | 작업 에이전트 (`search_worker_traces`) | 아직 정리 안 된 문자열·에러·오프셋 재활용 |
+| unknown (질문) | 작업 에이전트 · Judge | Planner → 새 intent | "이 명령 ID 가 실제로 실행되나?" → malware-dynamic |
+| todolist | Planner (한 번 기록) | Planner (매 라운드) | 의존 순서대로 한 단계씩 배정 |
+
+ARTEX 는 그래프 변경 이벤트로 Planner 를 깨우지만, Claude Code 에는 그런 이벤트가 없으므로 서브에이전트가 반환될 때마다
+Planner 가 `case_overview` 를 다시 읽는 라운드 루프로 대신한다.
+
+## 판정(Judge) 규칙
+
+* 작업 에이전트가 낸 finding 은 항상 `pending`. `judge_finding` / `prove_goal` 은 Judge 에이전트에게만 노출된다.
+* 확정 조건: 직접 관찰, 또는 독립된 두 출처(정적+동적, 아티팩트+로그)의 일치. Judge 는 근거 1개 이상을 직접 재확인한다.
+* `needs_evidence` 판정은 필요한 증거를 unknown 으로 만들어 Planner 가 다음 라운드에 배정한다.
+* `prove_goal` 은 인용한 finding 이 모두 confirmed 일 때만 성공한다 (서버가 강제).
+* 보고서에는 confirmed 결과만 결론으로 쓰이고, 나머지는 "한계 및 추가 분석 권고"와 부록 "판정 기록"으로 간다.
+
+## 구성
+
+```
+dfir-orchestrator/
+├─ .claude-plugin/plugin.json
+├─ .mcp.json                         # dfir-orchestrator MCP 서버 등록
+├─ server/orchestrator_mcp.py        # 공유 상태 서버 (30개 도구, mcp SDK 1.x/2.x 호환)
+├─ agents/                           # 서브에이전트 7종 (scripts/gen_agents.py 로 생성)
+│   dfir-triage · dfir-malware-static · dfir-malware-dynamic · dfir-forensics
+│   dfir-threat-hunter · dfir-judge · dfir-reporter
+├─ skills/
+│   ├─ dfir-orchestration/SKILL.md   # Planner 플레이북 (메인 세션)
+│   └─ dfir-report/
+│       ├─ SKILL.md                  # 보고서 절차
+│       ├─ scripts/bundle_to_spec.py # 케이스 번들 → 보고서 초안 spec (데이터 자동 채움 + [TODO])
+│       ├─ scripts/build_report.py   # spec → PDF (ReportLab, 참고 보고서 양식)
+│       ├─ references/report_spec.md # spec 형식 · 장 구성 · 문체 규칙
+│       ├─ examples/sample_report.json
+│       └─ fonts/                    # 나눔고딕·나눔고딕코딩 (OFL) — Windows 에선 맑은 고딕 자동 사용
+├─ settings/settings.example.json    # 실행 계열 도구 'ask' 승인 게이트
+└─ scripts/gen_agents.py             # 서버 이름에 맞춰 에이전트 tools 목록 재생성
+```
+
+## 설치
+
+전제: Claude Code 에 FlareVM MCP 와 REA 가 이미 등록되어 있어야 한다 (`claude mcp list`).
+Python 3.10+ 와 `pip install -r server/requirements.txt`.
+
+**A. 플러그인으로 (권장)**
+```bash
+# 한 세션만 시험
+claude --plugin-dir /path/to/dfir-orchestrator
+# 계속 쓰기: ~/.claude/skills/ 아래에 두면 다음 세션부터 dfir-orchestrator@skills-dir 로 로드됨
+claude plugin validate /path/to/dfir-orchestrator
+```
+
+**B. 수동 등록**
+```bash
+claude mcp add dfir-orchestrator -- python /path/to/dfir-orchestrator/server/orchestrator_mcp.py
+python scripts/gen_agents.py --manual          # 오케스트레이터 도구 이름을 수동 등록용으로
+cp agents/*.md ~/.claude/agents/
+cp -r skills/dfir-orchestration skills/dfir-report ~/.claude/skills/
+```
+
+**공통**
+* FlareVM / REA 서버 이름이 `flarevm-mcp` / `rea` 가 아니면: `python scripts/gen_agents.py --flarevm <이름> --rea <이름>`.
+* `settings/settings.example.json` 을 `.claude/settings.json` 에 병합 — 샘플 실행·PowerShell·Frida·디버거는
+  서브에이전트가 호출해도 사람에게 승인을 묻는다.
+* 케이스 DB 위치: 기본 `./.dfir/orchestrator.db` (작업 폴더 기준). 바꾸려면 `DFIR_ORCH_DB` 환경 변수.
+
+## 사용
+
+```
+/dfir-orchestration
+E:\samples\movie32.dll 분석하고, 감염 PC WS-07 의 EVTX(E:\evidence\ws07) 도 같이 봐줘.
+보고서랑 초보자 가이드 둘 다 PDF 로.
+```
+Planner 가 케이스·목표·todolist 를 만들고 라운드마다 서브에이전트를 보낸다. 샘플 실행 같은 단계는 승인 요청이 온다.
+
+보고서만 따로 만들 때:
+```bash
+python skills/dfir-report/scripts/bundle_to_spec.py bundle.json -o report.json        # 초안
+# report.json 의 [TODO] 채우기
+python skills/dfir-report/scripts/build_report.py report.json -o 분석보고서.pdf
+```
+
+## 보고서 양식
+
+참고 보고서(Mustang Panda PlugX LNK · COPPERHEDGE · Gunra · GuLoader)의 양식을 재현한다.
+* **정밀 분석 보고서**: 갈색 표지 + 주황 띠, 요약표, "보고서 구성", 목차(점선), `TLP:AMBER · 내부 배포용` 머리말,
+  `MD5 …` 꼬리말, 장/절(가·나·다)/`[표 N]`/`[그림 N]` 자동 번호, 12장 + 부록.
+* **초보자 실습 가이드**: 초록 표지 + 노란 띠, `[주의]` `[알아두기]` `[확인 포인트]` 콜아웃, `1)` 단계, 0장부터.
+* 개선점: 긴 코드 줄 자동 줄바꿈(↳)과 페이지 넘김 (참고 보고서는 YARA·스크립트가 오른쪽으로 잘림),
+  세로로 긴 IDA 캡처 자동 분할 `(1/3)`, 목차의 `ATT&CK;` 표기 오류 수정, `[TODO]` 가 남으면 렌더링 거부.
+* 사례별 장 구성(malware / incident / hunt)과 문체 규칙은 `skills/dfir-report/references/report_spec.md`.
+
+이 도구는 승인된 격리 환경에서의 방어·탐지·대응 목적으로 만든 것이다.

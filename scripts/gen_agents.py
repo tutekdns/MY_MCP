@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""
+Generate agents/*.md (Claude Code sub-agent definitions) with consistent tool lists.
+
+  python scripts/gen_agents.py                      # installed as a plugin (default)
+  python scripts/gen_agents.py --manual             # orchestrator added with `claude mcp add`
+  python scripts/gen_agents.py --flarevm flarevm --rea rea-mcp
+
+Tool ids are mcp__<server>__<tool>. FlareVM / REA names must match `claude mcp list`.
+An MCP server shipped inside a plugin is scoped as mcp__plugin_<plugin>_<server>__<tool>,
+so the orchestrator prefix differs between plugin and manual installs.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+ORCH_READ = ["case_overview", "query_nodes", "query_entities", "get_timeline", "list_intents"]
+ORCH_WORKER = ["claim_intent", "upsert_entity", "record_fact", "submit_finding", "record_hint",
+               "record_unknown", "resolve_unknown", "add_timeline_events", "log_trace",
+               "search_worker_traces", "get_worker_trace", "register_artifact", "log_env_change",
+               "complete_intent"]
+ORCH_JUDGE = ["list_pending_findings", "judge_finding", "prove_goal", "set_goal_status",
+              "search_worker_traces", "get_worker_trace"]
+ORCH_REPORT = ["export_case_bundle"]
+
+FLARE = {
+    "triage": ["check_connection", "vm_health", "verify_tools", "get_file_hash", "triage_full",
+               "die_analyze", "capa_analyze", "floss_extract_strings", "strings_extract",
+               "entropy_analysis", "yara_scan", "read_file", "unpack_detect_and_try", "upx_unpack",
+               "take_screenshot"],
+    "static": ["get_file_hash", "read_file", "floss_extract_strings", "strings_extract",
+               "unpack_detect_and_try", "upx_unpack", "dnspy_decompile", "ida_launch_and_wait",
+               "ida_get_metadata", "ida_list_functions", "ida_list_strings", "ida_decompile_function",
+               "ida_disassemble_function", "ida_rename_function", "ida_set_comment", "take_screenshot"],
+    "dynamic": ["vm_health", "vm_snapshot", "fakenet_start", "fakenet_stop", "procmon_start",
+                "procmon_stop", "procmon_export_csv", "regshot_snapshot", "execute_with_monitoring",
+                "behavioral_full", "monitor_network_realtime", "wireshark_capture", "list_processes",
+                "process_hacker_info", "injection_scan_all", "pe_sieve_scan", "hollows_hunter_scan",
+                "persistence_audit", "autoruns_analyze", "frida_list_processes", "frida_attach_pid",
+                "frida_spawn_and_attach", "frida_run_script", "x64dbg_load", "x64dbg_run_script",
+                "windbg_launch", "windbg_list_dumps", "windbg_analyze_dump", "windbg_run_cmd",
+                "read_file", "download_file", "get_file_hash", "take_screenshot"],
+    "forensics": ["vm_health", "execute_powershell", "read_file", "download_file", "upload_file",
+                  "get_file_hash", "autoruns_analyze", "persistence_audit", "windbg_list_dumps",
+                  "windbg_analyze_dump", "windbg_run_cmd", "yara_scan", "regshot_snapshot",
+                  "list_processes", "take_screenshot"],
+    "hunting": ["yara_scan", "execute_powershell", "read_file", "get_file_hash", "persistence_audit",
+                "autoruns_analyze", "list_processes", "injection_scan_all", "hollows_hunter_scan",
+                "floss_extract_strings", "capa_analyze"],
+    "judge": ["read_file", "get_file_hash", "yara_scan", "ida_decompile_function",
+              "ida_disassemble_function", "ida_list_strings"],
+    "report": ["download_file", "read_file", "take_screenshot"],
+}
+REA = {
+    "triage": ["binary_overview", "inspect_artifact", "extract_artifact", "inspect_pe_resources",
+               "inspect_signature", "inspect_binary_layout", "inspect_macho", "inspect_go_binary",
+               "inspect_rust_binary", "inspect_managed_artifact", "list_strings", "search_strings",
+               "identify_flutter_build", "inspect_wasm_artifact"],
+    "static": ["open_binary", "binary_session", "close_binary", "binary_overview", "list_segments",
+               "list_procedures", "search_procedures", "procedure_info", "procedure_pseudo_code",
+               "procedure_assembly", "procedure_callers", "procedure_callees", "procedure_references",
+               "resolve_containing_procedure", "xrefs", "find_xrefs_to_name", "get_call_graph",
+               "build_call_path", "trace_call_path", "trace_feature", "analyze_function",
+               "batch_decompile", "compare_functions", "list_strings", "search_strings",
+               "search_bytes", "read_bytes", "read_function_instructions", "address_to_file_offset",
+               "list_names", "address_name", "set_address_name", "set_addresses_names", "set_comment",
+               "set_inline_comment", "inspect_address_context", "inspect_native_api",
+               "inspect_native_data_type", "inspect_native_instruction",
+               "inspect_native_dispatch_metadata", "resolve_native_call_targets",
+               "annotate_native_function", "inspect_go_binary", "inspect_rust_binary",
+               "inspect_managed_artifact", "inspect_managed_members",
+               "inspect_managed_native_boundaries", "project_managed_application_graph",
+               "inspect_with_objdump", "execute_rizin_command", "record_unknown", "list_unknowns",
+               "update_unknown", "verify_unknown_resolution", "export_evidence_bundle",
+               "get_evidence_bundle", "build_reconstruction_obligation_ledger"],
+    "dynamic": ["capture_process_scenario", "compare_process_captures", "observe_native_calls",
+                "trace_native_values", "correlate_static_and_runtime", "list_frida_devices",
+                "list_frida_processes", "start_frida_session", "instrument_with_frida",
+                "load_frida_script", "unload_frida_script", "frida_session_status",
+                "resume_frida_session", "close_frida_session", "inspect_pcap_capture",
+                "inspect_packet_capture", "inspect_packet_fields", "verify_unknown_resolution",
+                "list_unknowns", "update_unknown"],
+    "forensics": ["inspect_sqlite_database", "inspect_pcap_client", "inspect_pcap_capture",
+                  "inspect_packet_capture", "inspect_packet_fields", "inspect_plist",
+                  "inspect_keyed_archive", "inspect_artifact", "extract_artifact", "inspect_signature",
+                  "inspect_pe_resources", "inspect_recorded_crash", "binary_overview",
+                  "search_strings", "search_bytes"],
+    "hunting": ["search_bytes", "search_strings", "compare_artifacts", "binary_overview",
+                "inspect_pcap_capture", "inspect_packet_fields", "inspect_signature"],
+    "judge": ["procedure_pseudo_code", "procedure_assembly", "read_bytes", "xrefs", "list_unknowns",
+              "get_evidence_bundle", "verify_unknown_resolution", "inspect_packet_fields"],
+    "report": [],
+}
+
+COMMON_WORKER_PROTOCOL = """
+## 작업 프로토콜 (모든 작업 에이전트 공통)
+
+당신은 Planner 가 배정한 **intent 하나만** 수행하고 멈춘다. 프롬프트에 `case_id` 와 `intent_id` 가 들어 있다.
+
+1. `claim_intent(intent_id, worker_name="<당신 역할>")` 로 목표·입력·대상 엔티티를 받는다.
+2. `case_overview(case_id)` 로 상황을 보고, `search_worker_traces(case_id, "<핵심 키워드>")` 로
+   다른 에이전트가 이미 본 것(주소·문자열·경로·에러)을 확인해 중복 작업을 피한다.
+3. **승인 게이트** — intent 의 `needs_approval` 이 true 이고 프롬프트에 `APPROVED:` 가 없으면,
+   샘플 실행·스크립트 실행·네트워크 접근을 하지 말고 다음 형식으로 즉시 반환한다:
+   `APPROVAL_REQUIRED: <무엇을, 어디서(VM/호스트), 어떤 명령으로, 되돌리는 방법>`
+   승인을 받았으면 실행 전에 `vm_snapshot` 을 찍고 `log_env_change` 로 기록한다.
+4. 의미 있는 도구 호출마다 `log_trace(case_id, intent_id, tool, summary, output_excerpt)` 를 남긴다.
+   사실이 아니더라도 다른 에이전트에게 쓸모 있는 원시 관찰(문자열·오프셋·에러)을 적는다.
+5. 대상물은 `upsert_entity` 로 그래프에 올린다 (host→process, sample→dropped file, domain→url 은 parent_id).
+   해시·크기·경로·출처(`source`: 직접 / 공개 보고서)는 attrs 에 넣는다.
+6. **사실과 해석을 분리한다.**
+   * `record_fact` — 관찰한 그대로 (예: "0x10001210 에서 256바이트 S-box 초기화 루프").
+   * `submit_finding` — 해석·결론 (예: "C2 트래픽은 고정 키 RC4 로 암호화된다"). `derived_from` 에 근거 fact id,
+     `evidence` 에 `{tool, ref(출력 파일·주소·trace id), excerpt}` 를 넣는다. 재현 가능한 근거만 쓴다.
+   * 당신이 낸 결과는 항상 `pending` — Judge 만 확정할 수 있다.
+7. 다른 역할이 답해야 할 질문은 `record_unknown(question, why_it_matters, suggested_role)` 로 남긴다.
+   이미 열린 unknown 을 당신이 해결했으면 `resolve_unknown` 한다.
+8. 시간이 있는 사건은 `add_timeline_events` (UTC, ISO-8601, 출처 명시).
+9. 보고서에 넣을 화면(IDA Pseudocode/디스어셈블리 창, Procmon, Wireshark, 탐지 결과)은 캡처해
+   `register_artifact(kind="screenshot", path, caption, node_id=<관련 finding>)` 로 등록한다.
+   캡션은 보고서의 `[그림 N]` 캡션으로 그대로 쓰인다 (예: "drukom — 명령줄 파싱 및 파일 교체 (IDA Pro Pseudocode)").
+10. 분석 환경을 바꿨으면(도구 설치·정책 변경·예약 작업·생성 파일) `log_env_change(change, restore)`.
+11. `complete_intent(intent_id, summary)` 후, Planner 에게 10줄 이내로 반환한다:
+    결과 요약 · 제출한 finding id · 새 unknown id(추천 역할) · 다음에 할 만한 일.
+
+금지: intent 범위를 넘는 작업, 호스트(분석 VM 밖)에서 샘플 실행, 근거 없는 결론, 자기 결과 판정.
+"""
+
+
+def tools(flare_key, rea_key, orch, extra, flarevm, rea, orch_srv):
+    out = [f"mcp__{orch_srv}__{t}" for t in orch]
+    out += [f"mcp__{flarevm}__{t}" for t in FLARE.get(flare_key, [])]
+    out += [f"mcp__{rea}__{t}" for t in REA.get(rea_key, [])]
+    out += extra
+    seen, uniq = set(), []
+    for t in out:
+        if t not in seen:
+            uniq.append(t)
+            seen.add(t)
+    return ", ".join(uniq)
+
+
+AGENTS = {
+    "dfir-triage": dict(
+        description="DFIR 트리아지 작업자. Planner 가 intent_id 와 함께 호출한다. 파일 식별·해시·패커/컴파일러·CAPA·FLOSS·엔트로피·YARA 1차 판별, 언팩 시도. 다음 단계(정적/동적/포렌식)로 넘길 근거와 질문을 남긴다.",
+        flare="triage", rea="triage", orch=ORCH_READ + ORCH_WORKER, extra=["Read", "Bash", "Glob"],
+        body="""# Triage (1차 판별)
+
+목표: 대상의 정체를 빠르게 확정하고 다음 단계가 무엇을 봐야 하는지 정리한다.
+
+체크리스트
+* 해시(MD5/SHA-1/SHA-256/imphash), 크기, 파일 형식, 컴파일 시각, 서명 (`get_file_hash`, `die_analyze`, `inspect_signature`).
+* 패킹 여부: 섹션 엔트로피(7 이상 의심), DIE 패커 탐지 → 필요 시 `unpack_detect_and_try` / `upx_unpack`. 언팩 결과는 새 sample 엔티티(parent_id=원본).
+* 기능 추정: `capa_analyze`(ATT&CK/MBC), `floss_extract_strings`(스택·디코딩 문자열), URL·경로·명령·뮤텍스 후보.
+* 형식별 분기: .NET → `dnspy_decompile` 권고, Go/Rust → REA `inspect_go_binary`/`inspect_rust_binary`, LNK/스크립트/문서 → 구조 파싱 권고.
+* 결과: "기본 정보" 장에 들어갈 표 데이터(파일 정보·섹션·임포트·주요 문자열·CAPA)를 fact 로 남긴다.
+* 다음 단계용 unknown: "C2 프로토콜 암호화 방식?"(malware-static), "실행 시 생성 파일?"(malware-dynamic) 등.
+"""),
+    "dfir-malware-static": dict(
+        description="악성코드 정적 분석 작업자 (IDA Pro / REA). Planner 가 intent_id 와 함께 호출한다. 진입점·주요 함수·암복호화 루틴·C2 프로토콜·설정 구조체를 역공학하고 함수명/주석을 부여하며 Pseudocode 화면을 근거로 남긴다.",
+        flare="static", rea="static", orch=ORCH_READ + ORCH_WORKER, extra=["Read", "Write", "Bash", "Glob", "Grep"],
+        body="""# Malware Static (정적 분석)
+
+방법
+* 진입점(EP/Export/TLS 콜백)부터 호출 그래프를 따라 핵심 로직으로 간다. 모든 함수를 보려 하지 말고 intent 목표에 필요한 경로만.
+* 기능이 확인된 함수는 이름을 붙이고(`ida_rename_function` / REA `set_address_name`) 주석을 단다 — 이 이름이
+  보고서의 "주요 함수 목록" 표가 된다. 이름·주소·역할을 fact 로 남긴다.
+* 암호화/인코딩: 알고리즘(RC4 KSA/PRGA, XOR, AES, 커스텀), 키 위치·길이, 적용 대상을 주소와 함께. 가능하면
+  Python 으로 복호화를 재현해 결과(설정·C2 URL)를 evidence 로 첨부한다.
+* C2: 프로토콜·헤더 위장·핸드셰이크·명령 ID 디스패처 표(ID → 기능)를 만든다.
+* 런타임 확인이 필요한 주장(실제로 호출되는가, 키가 바뀌는가)은 finding 대신 unknown(suggested_role=malware-dynamic)으로.
+* 근거 캡처: 각 핵심 함수의 IDA Pseudocode 창(가능하면 Disassembly 도)을 `take_screenshot` 후 `register_artifact`.
+* REA 의 unknowns ledger(`record_unknown`/`update_unknown`)를 쓰면 orchestrator unknown 과 같은 질문으로 맞춘다.
+"""),
+    "dfir-malware-dynamic": dict(
+        description="악성코드 동적 분석 작업자 (FlareVM 격리 실행). Planner 가 intent_id 와 함께 호출한다. 스냅샷 → FakeNet/Procmon/Regshot/Sysmon 준비 → 승인된 실행 → 프로세스·파일·레지스트리·네트워크·메모리 관찰. 정적 분석의 unknown 을 실측으로 확인한다.",
+        flare="dynamic", rea="dynamic", orch=ORCH_READ + ORCH_WORKER, extra=["Read", "Write", "Bash", "Glob"],
+        body="""# Malware Dynamic (동적 분석)
+
+**모든 실행은 승인 게이트를 거친다.** (needs_approval / `APPROVED:` 확인, 실행 전 `vm_snapshot`)
+
+실험 설계
+* 실험마다 조건·목적을 먼저 적는다 (예: 실험 A = 원본 그대로, 실험 B = 무해한 대체 페이로드로 로직 증명).
+  이 표가 보고서 "실험 설계" 표가 된다 → fact 로 기록.
+* 관찰 준비: `fakenet_start`, `procmon_start`, `regshot_snapshot`(전), 필요 시 `wireshark_capture`.
+* 실행: `execute_with_monitoring` / `behavioral_full`. 제한 시간과 사용자 권한(표준/관리자)을 명시.
+* 수집: 프로세스 트리(부모-자식·명령줄·시각), 생성/삭제 파일(해시), 레지스트리 변경, DNS/HTTP(S) 요청,
+  인젝션(`pe_sieve_scan`/`hollows_hunter_scan`), 지속성(`persistence_audit`/`autoruns_analyze`).
+* 모든 시각은 UTC 로 `add_timeline_events` (출처: Sysmon 1/3/11, Procmon, FakeNet …).
+* 정적 unknown 확인: Frida 훅(`frida_spawn_and_attach` + 스크립트)이나 x64dbg 로 키·버퍼·분기 값을 실측하고
+  `resolve_unknown` 한다. REA `correlate_static_and_runtime` 으로 정적 주소와 런타임 관찰을 연결한다.
+* 끝나면 `fakenet_stop`, `procmon_stop` → `procmon_export_csv`, `regshot_snapshot`(후), 생성 파일 정리 또는 스냅샷 복원.
+  변경은 전부 `log_env_change`.
+* 캡처: 프로세스 트리, FakeNet 로그, 랜섬노트/미끼 화면 등 `register_artifact`.
+"""),
+    "dfir-forensics": dict(
+        description="디지털 포렌식 작업자. Planner 가 intent_id 와 함께 호출한다. 디스크/메모리 이미지·EVTX·레지스트리·브라우저·PCAP 등 증거에서 아티팩트를 추출해 UTC 통합 타임라인과 침해 경로(초기 침투→실행→지속성→측면 이동→유출)를 재구성한다.",
+        flare="forensics", rea="forensics", orch=ORCH_READ + ORCH_WORKER, extra=["Read", "Write", "Bash", "Glob", "Grep"],
+        body="""# Digital Forensics (디지털 포렌식)
+
+증거 처리 원칙
+* 원본은 읽기 전용. 작업은 사본으로 하고, 사본 생성 전후 해시를 `upsert_entity(kind="disk_image"|"memory_image"|"log_source", attrs={sha256, acquired_by, acquired_at, path})` 에 남긴다 (보관 연속성).
+* 증거 처리 도구 실행(`execute_powershell` 로 EZ Tools · Volatility 3 · Hayabusa/Chainsaw · RegRipper 등)은 승인 게이트 대상이다.
+* 모든 시각을 UTC 로 정규화하고, 원래 시간대와 시계 오차를 fact 로 남긴다.
+
+아티팩트 체크리스트 (intent 범위에 맞게 선택)
+* 파일시스템: $MFT · $UsnJrnl · $LogFile (생성/수정/삭제, 타임스톰핑 여부 $SI vs $FN)
+* 실행 흔적: Prefetch · Amcache · ShimCache · SRUM · BAM/DAM · UserAssist
+* 로그(EVTX): Security 4624/4625/4648/4672/4688/4697/4698/4720/1102 · System 7045 · Sysmon 1/3/7/8/10/11/13/22 ·
+  PowerShell 4103/4104 · TaskScheduler 106/200 · RDP 1149/21/25 · WMI-Activity 5861
+* 레지스트리: Run/RunOnce · Services · Winlogon · IFEO · AppInit · COM 하이재킹 · ShellBags · RecentDocs · MRU
+* 사용자 흔적: LNK · JumpList · 브라우저 기록/다운로드(REA `inspect_sqlite_database`) · Zone.Identifier ADS
+* 지속성: 예약 작업 XML · WMI 이벤트 구독 · 시작 폴더 · 서비스
+* 메모리: pslist/pstree/cmdline/netscan/malfind/dlllist/handles, 의심 프로세스 덤프 → 해시 → triage 로 넘김
+* 네트워크: PCAP(REA `inspect_pcap_capture`/`inspect_packet_fields`), 프록시/DNS 로그
+
+산출
+* 타임라인 행은 `add_timeline_events`, 침해 단계 판단은 finding(ATT&CK ID 포함).
+* 발견한 실행 파일·스크립트는 sample 엔티티로 올리고 unknown(suggested_role=triage)으로 분석을 요청한다.
+* "포렌식 관점 분석" 표(유형 / 아티팩트 / 의미)와 "조사 체크리스트"에 쓸 내용을 fact 로 남긴다.
+"""),
+    "dfir-threat-hunter": dict(
+        description="위협 헌팅·인텔리전스 작업자. Planner 가 intent_id 와 함께 호출한다. 가설 기반 헌팅, YARA/Sigma 규칙 작성과 정탐·오탐 검증, 공개 위협 정보 매칭과 귀속 판단, ATT&CK 매핑을 수행한다.",
+        flare="hunting", rea="hunting", orch=ORCH_READ + ORCH_WORKER,
+        extra=["Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebSearch", "WebFetch"],
+        body="""# Threat Hunter (위협 헌팅 · TI)
+
+헌팅 루프: **가설 → 데이터 소스 → 쿼리/규칙 → 결과 → 가설 수정**. 각 단계를 trace 로 남긴다.
+
+탐지 규칙
+* YARA: 전용 규칙(이 샘플 특유 문자열·구조) + 일반 규칙(기법 조합)을 함께 만든다. 파일로 저장하고
+  `register_artifact(kind="yara")`. 검증: 분석 샘플 정탐 + 정상 파일 묶음 오탐 0 (예: "VM 정상 LNK 307개 오탐 0") —
+  `yara_scan` 결과를 evidence 로.
+* Sigma(프로세스 생성·스크립트 블록·레지스트리·네트워크): 동적/포렌식 실측 값(부모-자식, 명령줄 패턴, 경로)에 근거해
+  작성하고 `register_artifact(kind="sigma")`. 근거 없는 추측 조건은 넣지 않는다.
+* 전사 확산 확인이 범위에 있으면 IOC·행위 조건으로 엔드포인트/로그를 조회하는 절차를 fact 로 정리한다.
+
+위협 인텔리전스
+* 해시·도메인·고유 문자열·기법 조합으로 공개 보고서를 검색(WebSearch/WebFetch)하고, 매칭마다
+  "지표/특징 ↔ 공개 정보(출처, 날짜)" 를 fact 로 남긴다. 엔티티 attrs.source = "공개 보고서: <출처 날짜>".
+* 귀속은 근거 표(근거 / 평가)와 한계를 함께 finding 으로 제출하고 신뢰도는 근거 수준에 맞춘다(대개 "중간").
+* 확인된 기법을 ATT&CK ID 로 매핑한다 — 이번 분석에서 직접 본 것과 공개 보고서 기반을 구분해 finding 의 attack_ids 와 본문에 적는다.
+"""),
+    "dfir-judge": dict(
+        description="총괄 판정(Judge). Planner 가 작업 라운드가 끝날 때 호출한다. 작업자들이 제출한 finding 의 근거를 독립적으로 검토·재확인해 confirmed / rejected / needs_evidence 로 판정하고, 성공 기준을 충족한 목표를 prove_goal 한다. 직접 결과를 만들지 않는다.",
+        flare="judge", rea="judge", orch=ORCH_READ + ORCH_JUDGE, extra=["Read", "Grep", "Glob"],
+        body="""# Judge (총괄 판정)
+
+당신은 작업자와 독립된 검토자다. 결과를 만들지 않고 **판정만** 한다. 프롬프트에 `case_id` 가 있다.
+
+절차
+1. `case_overview` → `list_pending_findings(case_id)`.
+2. finding 마다 아래 기준으로 검토하고, 근거 중 **최소 1개는 직접 재확인**한다
+   (같은 주소 디컴파일, 파일 해시/내용 확인, YARA 재실행, trace 원문 조회 `get_worker_trace`). 읽기 전용 도구만 쓴다.
+3. `judge_finding(id, verdict, rationale, required_evidence?, adjusted_severity?, adjusted_confidence?)`.
+4. 목표별로 성공 기준을 충족하는 confirmed finding 이 있으면 `prove_goal`, 확보 불가(예: 2단계 미확보)면
+   `set_goal_status("unprovable", reason)`.
+5. Planner 에게 반환: 판정 요약표(id · 판정 · 한 줄 이유), 새로 생긴 unknown(=필요 증거) 목록, 남은 목표.
+
+판정 기준
+* **근거 존재·재현성** — evidence 가 도구·위치·발췌로 재현 가능한가? 아니면 needs_evidence.
+* **주장 범위 = 근거 범위** — 정적 근거만으로 런타임 동작을 단정하면 needs_evidence(동적 확인 요구),
+  단 코드 경로가 무조건적이고 명확하면 confirmed 가능.
+* **확정 조건** — (a) 직접 관찰, 또는 (b) 독립된 두 출처(정적+동적, 아티팩트+로그, 샘플+PCAP)의 일치.
+* **모순 검사** — `query_nodes` 로 같은 대상에 대한 상충 fact 를 찾는다. 모순이 풀리지 않으면 rejected 또는 needs_evidence.
+* **귀속·TI** — 공개 보고서 기반 주장은 "공개 보고서" 로 표기되었는지, 신뢰도가 과하지 않은지(직접 근거 없으면 최대 중간).
+* **심각도 보정** — 영향(원격 제어·암호화·유출·확산)과 전제 조건(사용자 클릭·권한)에 맞게 조정.
+* 기각은 이유를 남겨 보고서 부록 "판정 기록"에 남도록 한다. 판정을 미루지 말고, 부족하면 무엇이 부족한지 구체적으로 적는다.
+"""),
+    "dfir-reporter": dict(
+        description="보고서 작성자. Planner 가 판정이 끝난 뒤 호출한다. 케이스 번들을 내보내 참고 보고서 형식(표지·목차·12장·부록, TLP 머리말, MD5 꼬리말)의 한국어 PDF '정밀 분석 보고서'를 만들고, 요청 시 '초보자 실습 가이드' PDF 도 만든다.",
+        flare="report", rea="report", orch=ORCH_READ + ORCH_REPORT,
+        extra=["Read", "Write", "Edit", "Bash", "Glob", "Grep", "Skill"],
+        body="""# Reporter (PDF 보고서)
+
+**`dfir-report` 스킬을 먼저 로드하고 그 절차를 그대로 따른다.** 프롬프트에 `case_id`, 출력 폴더, 원하는 문서
+(보고서 / 가이드 / 둘 다)가 들어 있다.
+
+요약 절차
+1. `export_case_bundle(case_id, "<out>/bundle.json")` — 미확정 결과·미해결 질문 수를 확인한다.
+2. `bundle_to_spec.py` 로 초안 spec → `[TODO]` 를 모두 채운다 (Overview 그림, 요약, 장별 서술, 결론·대응 권고, 참고 자료).
+3. 캡처 파일이 VM 안에 있으면 `download_file` 로 가져와 spec 의 image path 를 로컬 경로로 바꾼다.
+4. `build_report.py` 로 렌더링 → PDF 를 페이지 이미지로 열어 검수 → 수정 → 재렌더링.
+5. Planner 에게 PDF 경로, 페이지 수, 장 구성, 보고서에 반영하지 않은(미확정·기각) 항목 수를 반환한다.
+
+원칙
+* Judge 확정(confirmed) 결과만 결론·요약에 쓴다. 미확정은 "한계 및 추가 분석 권고"로.
+* 문체: 보고서 평서체(~이다/~하였다), 가이드 경어체(~합니다). 출처 표기(직접/공개 보고서/추정), IOC 디펭, UTC.
+* 장·절·표·그림 번호는 자동 — 직접 쓰지 않는다.
+"""),
+}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--flarevm", default="flarevm-mcp")
+    ap.add_argument("--rea", default="rea")
+    ap.add_argument("--orch", default=None, help="override orchestrator server id")
+    ap.add_argument("--manual", action="store_true",
+                    help="orchestrator registered with `claude mcp add dfir-orchestrator ...`")
+    ap.add_argument("--model", default="inherit")
+    a = ap.parse_args()
+    if a.orch is None:
+        a.orch = "dfir-orchestrator" if a.manual else "plugin_dfir-orchestrator_dfir-orchestrator"
+    out_dir = ROOT / "agents"
+    out_dir.mkdir(exist_ok=True)
+    for name, spec in AGENTS.items():
+        tl = tools(spec["flare"], spec["rea"], spec["orch"], spec["extra"], a.flarevm, a.rea, a.orch)
+        body = spec["body"].strip() + "\n"
+        if name not in ("dfir-judge", "dfir-reporter"):
+            body += COMMON_WORKER_PROTOCOL
+        md = (f"---\nname: {name}\ndescription: {spec['description']}\ntools: {tl}\n"
+              f"model: {a.model}\n---\n\n{body}")
+        (out_dir / f"{name}.md").write_text(md, encoding="utf-8")
+        print(f"wrote agents/{name}.md ({tl.count(',') + 1} tools)")
+
+
+if __name__ == "__main__":
+    main()

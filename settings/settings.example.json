@@ -1,0 +1,47 @@
+{
+  "_comment": "Merge into .claude/settings.json (project) or ~/.claude/settings.json. 'ask' makes Claude Code show an approval prompt to you even when a sub-agent calls the tool — this is the hard approval gate for anything that executes samples, runs scripts or touches the network. Adjust server names (flarevm-mcp / rea) to match `claude mcp list`. The orchestrator appears as mcp__plugin_dfir-orchestrator_dfir-orchestrator when installed as a plugin and mcp__dfir-orchestrator when added manually; both are listed.",
+  "permissions": {
+    "allow": [
+      "mcp__plugin_dfir-orchestrator_dfir-orchestrator",
+      "mcp__dfir-orchestrator",
+      "mcp__flarevm-mcp__get_file_hash",
+      "mcp__flarevm-mcp__die_analyze",
+      "mcp__flarevm-mcp__capa_analyze",
+      "mcp__flarevm-mcp__floss_extract_strings",
+      "mcp__flarevm-mcp__strings_extract",
+      "mcp__flarevm-mcp__entropy_analysis",
+      "mcp__flarevm-mcp__yara_scan",
+      "mcp__flarevm-mcp__read_file",
+      "mcp__flarevm-mcp__ida_get_metadata",
+      "mcp__flarevm-mcp__ida_list_functions",
+      "mcp__flarevm-mcp__ida_list_strings",
+      "mcp__flarevm-mcp__ida_decompile_function",
+      "mcp__flarevm-mcp__ida_disassemble_function",
+      "mcp__flarevm-mcp__take_screenshot",
+      "mcp__flarevm-mcp__vm_health"
+    ],
+    "ask": [
+      "mcp__flarevm-mcp__execute_with_monitoring",
+      "mcp__flarevm-mcp__behavioral_full",
+      "mcp__flarevm-mcp__execute_powershell",
+      "mcp__flarevm-mcp__frida_spawn_and_attach",
+      "mcp__flarevm-mcp__frida_attach_pid",
+      "mcp__flarevm-mcp__frida_run_script",
+      "mcp__flarevm-mcp__x64dbg_load",
+      "mcp__flarevm-mcp__x64dbg_run_script",
+      "mcp__flarevm-mcp__windbg_launch",
+      "mcp__flarevm-mcp__upload_file",
+      "mcp__flarevm-mcp__fakenet_stop",
+      "mcp__flarevm-mcp__vm_snapshot",
+      "mcp__rea__start_frida_session",
+      "mcp__rea__instrument_with_frida",
+      "mcp__rea__load_frida_script",
+      "mcp__rea__capture_process_scenario",
+      "mcp__rea__start_gdb_session",
+      "mcp__rea__start_rizin_debug_session",
+      "mcp__rea__install_adb_package",
+      "mcp__rea__push_adb_file",
+      "WebFetch"
+    ]
+  }
+}

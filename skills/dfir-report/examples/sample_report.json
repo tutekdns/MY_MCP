@@ -1,0 +1,128 @@
+{
+  "template": "report",
+  "meta": {
+    "kicker": "MALWARE ANALYSIS REPORT — APT / LNK DROPPER",
+    "title": "악성코드 정밀 분석 보고서",
+    "subtitle": "Mustang Panda(추정) PlugX 체인 — 1단계 LNK 드로퍼",
+    "tagline": [
+      "'이란 테헤란 에너지 인프라 상황 보고' 위장 · PowerShell 바이트 잘라내기 · tar 해제 · DLL 사이드로딩",
+      "정적 · 동적(실험 A·B) · 위협 헌팅 · 위협 인텔리전스 · 포렌식 관점 종합 분석"
+    ],
+    "pdf_title": "Mustang Panda PlugX 체인 1단계 LNK 드로퍼 악성코드 분석 보고서",
+    "header_left": "악성코드 분석 보고서 · Mustang Panda(추정) PlugX 체인 1단계 LNK 드로퍼 · 이란 정세 미끼",
+    "header_right": "TLP:AMBER · 내부 배포용",
+    "footer_left": "MD5 dd82199fe9a36850aaaa6bf28293380a",
+    "disclaimer": "본 문서는 격리된 분석 환경(FlareVM)에서 수행한 분석 결과이며, 지표(IOC)는 탐지·대응 목적에 한해 사용해야 합니다.",
+    "cover_table": [
+      ["분석 대상", "E:\\final_20220713\\a95e3857e2f32c2a9c23accadebc1ad6aabf73fed9d63c792d69122d9ec6726d.lnk"],
+      ["SHA-256", "a95e3857e2f32c2a9c23accadebc1ad6aabf73fed9d63c792d69122d9ec6726d"],
+      ["악성코드 분류", "드로퍼 (1단계, Windows 바로가기 LNK) — 2단계 DLL 사이드로딩 PlugX 백도어를 풀어 실행"],
+      ["패밀리 / 배후", "PlugX 전달 체인 — Mustang Panda(중국 연계 APT) 추정 (공개 보고서 기준, 신뢰도 중간)"],
+      ["위험도", "높음 (사용자 클릭 한 번으로 원격제어 백도어 설치)"],
+      ["분석 일자 / 환경", "2026-10-23 / FlareVM (Windows 10 x64), Python LNK 파서, Sysmon, PowerShell 4104, YARA"]
+    ]
+  },
+  "chapters": [
+    {
+      "title": "Overview — 악성코드 흐름 한눈에 보기",
+      "blocks": [
+        {"type": "p", "text": "아래 그림은 이 보고서 전체 내용을 한 장으로 요약한 것이다. 왼쪽은 공격자·전달 경로·감염 PC·생성 흔적의 관계(실선 = 실행 흐름, 굵은 점선 = C2 통신, 가는 점선 = 원격 연결·전달)이고, 오른쪽 ①~⑥은 실제 동작 순서이다."},
+        {"type": "overview",
+         "title": "Malware Operations Flow — Mustang Panda PlugX LNK Dropper (Tehran lure)",
+         "note": "※ ⑤·⑥ 및 C2 는 공개 보고서 기준 (2단계 미확보·직접 검증 안 함)",
+         "nodes": [
+           {"id": "del", "icon": "mail", "label": "전달 (스피어피싱 추정)", "lines": ["Energy_Infrastructure_...zip", "LNK + 숨겨진 tar"], "col": 0, "row": 1},
+           {"id": "atk", "icon": "attacker", "label": "Mustang Panda (추정)", "accent": "red", "lines": ["중국 연계 APT (TA416 중첩)", "이란·중동 정세 미끼 (2026-03)"], "col": 1, "row": 0.6},
+           {"id": "c2", "icon": "c2", "label": "C2 (공개 보고서)", "accent": "red", "lines": ["coastallasercompany[.]com", "HTTPS 443 · PlugX"], "col": 2, "row": 0.6},
+           {"id": "vic", "icon": "victim", "label": "감염 PC (Victim)", "lines": ["LNK: ...Tehran_Province_2026.pdf.lnk", "실행: explorer → powershell -w H"], "col": 1, "row": 1.8},
+           {"id": "tar", "icon": "file", "label": "잘라낸 tar", "lines": ["%LOCALAPPDATA%\\npbhwucj.lv", "ZIP 795 ~ +1,511,424 B"], "col": 0, "row": 3},
+           {"id": "dir", "icon": "db", "label": "압축 해제 폴더", "lines": ["%LOCALAPPDATA%\\1HFJAOT7-...\\", "ErsChk.exe · eraser.dll"], "col": 1, "row": 3},
+           {"id": "plg", "icon": "chip", "label": "PlugX (미확보)", "accent": "red", "lines": ["eraser.dll 사이드로딩", "RC4 설정 · HKCU Run"], "col": 2, "row": 3}
+         ],
+         "edges": [
+           {"from": "atk", "to": "del", "style": "remote", "label": "발송"},
+           {"from": "c2", "to": "atk", "style": "c2"},
+           {"from": "del", "to": "vic", "style": "remote", "label": "사용자 실행"},
+           {"from": "c2", "to": "vic", "style": "c2", "label": "HTTPS (2단계, 미검증)"},
+           {"from": "vic", "to": "tar", "style": "exec", "route": "ortho"},
+           {"from": "vic", "to": "dir", "style": "exec", "route": "ortho"},
+           {"from": "vic", "to": "plg", "style": "exec", "route": "ortho"}
+         ],
+         "steps": [
+           {"icon": "mail", "text": "이란 테헤란 에너지 인프라 문서로 위장한 ZIP 전달 (2026-03, 스피어피싱 추정)"},
+           {"icon": "doc", "text": "PDF 아이콘의 ...pdf.lnk 실행 → 숨긴 창 powershell.exe -w H"},
+           {"icon": "search", "text": "$Home 전체에서 원래 ZIP 재귀 검색 · ZIP 을 바이트 배열로 읽음"},
+           {"icon": "export", "text": "795번째 바이트부터 1,511,424 B 를 npbhwucj.lv 로 기록 → tar -xvf"},
+           {"icon": "refresh", "text": "5초 후 ErsChk.exe 실행 → eraser.dll 사이드로딩 (공개 보고서)"},
+           {"icon": "globe", "text": "PlugX: HKCU Run 지속성, coastallasercompany[.]com:443 HTTPS C2"}
+         ],
+         "source": "근거: LNK 정적 파싱 + Sysmon 실측(실험 A·B) + 0x3oBAD · SOC Prime · Zscaler 공개 보고서",
+         "caption": "Overview — 이란 정세 미끼 LNK 드로퍼 동작 흐름 (ZIP 전달 → LNK → PowerShell 바이트 잘라내기 → tar → 사이드로딩 → PlugX)"}
+      ]
+    },
+    {
+      "title": "요약 (Executive Summary)",
+      "short": "요약",
+      "blocks": [
+        {"type": "p", "text": "분석 대상은 2,188바이트 크기의 **Windows 바로가기(LNK) 파일**로, PDF 아이콘과 'pdf' 설명을 달아 문서처럼 보이게 만든 **1단계 드로퍼**이다."},
+        {"type": "p", "text": "사용자가 이 LNK를 열면 숨긴 창으로 **powershell.exe**가 실행된다. 스크립트는 **795번째 바이트부터 1,511,424바이트**를 잘라 `%LOCALAPPDATA%\\npbhwucj.lv`로 저장한다."},
+        {"type": "h3", "text": "핵심 결론"},
+        {"type": "table", "header": ["구분", "결론"], "widths": [0.17, 0.83],
+         "rows": [
+           ["유형", "LNK 드로퍼 (PowerShell 기반) — 자체 악성 코드는 없고, 압축 파일 안에 숨긴 2단계를 꺼내 실행"],
+           ["핵심 기법", "아이콘·설명 위장(.pdf.lnk), 대상 경로를 EnvironmentVariableDataBlock 에만 기록, 공백 패딩 + 숨긴 창"],
+           ["배후", "Mustang Panda 추정 (중국 연계, TA416 과 중첩) — 신뢰도 중간"],
+           ["탐지", "YARA 2종(전용·일반) 검증 — 샘플 탐지, 정상 LNK 307개 오탐 0"]
+         ],
+         "caption": "분석 결과 핵심 요약"}
+      ]
+    },
+    {
+      "title": "정적 분석 — 주요 함수 및 로직",
+      "short": "정적 분석",
+      "blocks": [
+        {"type": "h2", "text": "전체 실행 흐름"},
+        {"type": "flow",
+         "nodes": [
+           {"text": "로더 / 실행 명령\nrundll32.exe movie32.dll,drukom [dst] [src]", "color": "yellow"},
+           {"text": "drukom() : 인자 2개면\ndst 삭제 → src를 dst로 복사 → src 삭제 → dst 실행", "color": "blue"},
+           {"text": "C2_MainLoop() : %TEMP% 폴더의 MFT18A7E8C87CEADF.DAT\n존재 시 즉시 종료 / 없으면 생성(4바이트 0)", "color": "blue"},
+           {"text": "C2_Handshake() : 난수(1000~9999)를 쿠키에 담아 POST, 서버가 같은 숫자 echo 시 인증", "color": "green"},
+           {"text": "세션 : RC4 상태 리셋 → 폴링 POST → 0x408 명령 패킷 수신·복호화\n→ 명령 ID 디스패치 → 결과 RC4 암호화 전송", "color": "red"}
+         ],
+         "side": {"title": "명령 디스패처 (10종)", "from": 4,
+                  "items": ["0x2AFCB2 시스템 정보", "0x38CE55 드라이브 목록", "0x21279E 파일 쓰기(C2→PC)", "0x484B81 파일 유출(PC→C2)", "0x48C82A URL 다운로드", "0x48D6FC 파일 실행", "0x7FC0A4 cmd.exe 셸", "0x3A65F8 대기 주기 변경", "0x3A6A93 Keep-alive", "0x3B187D 종료"]},
+         "caption": "전체 실행 흐름 및 명령 디스패처 개요"},
+        {"type": "h2", "text": "인자(스크립트) 원문"},
+        {"type": "code", "text": "-w                  H    ';; $cpufcotu = (ls -Pa $Home -Re -in *'Energy_Infrastructure_Situation_Note _Tehran_Province_2026'.zip).fullname; $bbbxcti = [System.IO.File]::OpenRead($cpufcotu); $hwgccxmzh = New-Object byte[] $bbbxcti.Length;$bbbxcti.Read($hwgccxmzh, 0, $hwgccxmzh.Length);\n(가독성을 위해 줄바꿈만 추가. 원문은 한 줄)"},
+        {"type": "callout", "kind": "check", "title": "확인 포인트", "lines": ["ARGUMENTS 길이 626자, ICON 은 .pdf 파일(실제로 없는 파일), 실행 대상은 0x578 의 블록(서명 0xA0000001)에 있는 powershell.exe.", "LNK 를 조사할 때 **추가 데이터 블록까지 꼭 읽어야** 진짜 실행 대상을 놓치지 않습니다."]},
+        {"type": "bullets", "items": ["압축 프로그램은 ZIP 끝의 **중앙 디렉터리**에 등록된 항목만 보여준다.", "잘라내는 길이 1,511,424 는 512 × 2,952 로 tar 블록 크기(512 B)의 배수이다."]}
+      ]
+    },
+    {
+      "title": "위협 헌팅",
+      "blocks": [
+        {"type": "h2", "text": "YARA 규칙 (검증 완료)"},
+        {"type": "code", "text": "rule MustangPanda_LNK_ZipCarve_TarDropper\n{\n  meta:\n    description = \"LNK that searches $Home for a lure ZIP, carves an embedded tar at a fixed offset, extracts with tar and runs a side-loading host\"\n    sample = \"a95e3857e2f32c2a9c23accadebc1ad6aabf73fed9d63c792d69122d9ec6726d\"\n  strings:\n    $zip = \"Energy_Infrastructure_Situation_Note\" wide\n    $drop = \"npbhwucj.lv\" wide\n  condition:\n    uint32(0) == 0x0000004C and filesize < 20KB and any of them\n}"},
+        {"type": "table", "header": ["규칙", "검증 대상", "결과"], "rows": [["MustangPanda_LNK_ZipCarve_TarDropper", "분석 샘플", "탐지 (문자열 9개 모두 일치)"], ["두 규칙", "VM 정상 LNK 307개", "오탐 0"]], "caption": "YARA 검증"}
+      ]
+    },
+    {
+      "title": "침해 지표 (IOC)",
+      "blocks": [
+        {"type": "table", "header": ["유형", "지표", "출처"], "widths": [0.17, 0.68, 0.15], "mono_cols": [1],
+         "rows": [
+           ["SHA-256 (LNK)", "a95e3857e2f32c2a9c23accadebc1ad6aabf73fed9d63c792d69122d9ec6726d", "직접"],
+           ["MD5 / SHA-1 (LNK)", "dd82199fe9a36850aaaa6bf28293380a / 7552c901c68b9d57c7b6c29a34ff7cf4441b2047", "직접"],
+           ["파일", "%LOCALAPPDATA%\\npbhwucj.lv", "직접"],
+           ["도메인", "coastallasercompany[.]com (HTTPS 443)", "공개 보고서"]
+         ],
+         "caption": "IOC 목록"}
+      ]
+    },
+    {"title": "LNK 파서 (분석에 사용한 코드)", "appendix": true,
+     "blocks": [{"type": "code", "text": "import struct\nd = open(\"sample.lnk.bin\", \"rb\").read()\nflags, = struct.unpack_from(\"<I\", d, 20)   # LinkFlags"}]},
+    {"title": "분석 환경 변경과 복원", "appendix": true,
+     "blocks": [{"type": "table", "header": ["변경", "복원"], "rows": [["Sysmon64 설치(-n)", "분석 기록 유지를 위해 그대로 둠"], ["예약 작업 MCP_LnkRunA/B", "모두 삭제"]], "caption": "환경 변경 기록"}]}
+  ]
+}
