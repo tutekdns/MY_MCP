@@ -43,13 +43,39 @@ Planner 가 `case_overview` 를 다시 읽는 라운드 루프로 대신한다.
 * `prove_goal` 은 인용한 finding 이 모두 confirmed 일 때만 성공한다 (서버가 강제).
 * 보고서에는 confirmed 결과만 결론으로 쓰이고, 나머지는 "한계 및 추가 분석 권고"와 부록 "판정 기록"으로 간다.
 
+## 케이스 제약 (사용자의 하드 조건)
+
+접수 때 사용자의 말을 `constraints` 로 저장하면 모든 작업자가 `claim_intent` 로 받고, 일부는 서버가 직접 강제한다.
+
+| constraints | 의미 | 강제 |
+|---|---|---|
+| `static_only` | 정적 분석만 — 샘플 실행 금지 | 서버가 동적 intent 를 거부, 도중에 켜면 대기 중인 동적 intent 취소, 보고서에서 동적 장 제외 + 한계 명시 |
+| `network: "fakenet_only"` (기본) | VM 네트워크 끊김, C2 는 FakeNet 으로만, 호스트 저장 금지 | 동적 에이전트 실행 전 확인 항목 |
+| `snapshot_managed_by_user` | 사용자가 스냅샷 관리 | 작업자는 새로 찍지 않고 기록만 |
+| `ransomware_decoy_only` (기본) | 랜섬웨어는 미끼 파일 폴더에서만 실행 | 동적 에이전트 지침 |
+| `fresh_start` (기본) | 이전 세션 기억·결과 재사용 금지 | 공통 프로토콜 |
+| `tool_paths`, `sample_paths` | 예: IDA `E:\IDA Professional 9.1` | 작업자에게 자동 전달 |
+
+**재분석:** `supersede_intent_results(intent_id, reason)` 로 이전 동적 결과를 대체하면, 이전 결과는 기록으로만 남고
+보고서에서 빠진다. 새 작업자는 이전 시도 요약(`previous_attempts`)을 받아 막혔던 지점부터 넘어서고,
+보고서 동적 분석 장에는 "재분석" 표시와 사유가 들어간다.
+
+## 정적·동적 분석 기준
+
+* **정적:** REA 우선 + FlareVM 의 IDA. 주요 함수·로직마다 IDA Pseudocode 화면 캡처 필수. 암·복호화 루틴은 알고리즘 근거 ·
+  키/IV 위치와 생성 방식 · 입력→처리→출력 흐름 · 호출 경로 · Python 재현과 결과까지가 완료 조건.
+  Themida 등 프로텍터는 식별 → 정적으로 가능한 범위 → 언팩은 동적으로 넘김(정적만 케이스면 한계로 명시).
+* **동적:** 안티VM·안티디버그·안티샌드박스 우회가 기본 절차(검사 방식 → 우회 → 전후 비교, 실패 지점은 주소·API 까지).
+  범위는 C2 에서 최종 페이로드를 받기 직전까지. 드롭 파일 전부 수집·분석 의뢰, 복호화 루틴 런타임 실측.
+  필수 산출물: 프로세스 실행 그래프 · 실행 순서 타임라인 · 단계별 동작 요약.
+
 ## 구성
 
 ```
 dfir-orchestrator/
 ├─ .claude-plugin/plugin.json
 ├─ .mcp.json                         # dfir-orchestrator MCP 서버 등록
-├─ server/orchestrator_mcp.py        # 공유 상태 서버 (30개 도구, mcp SDK 1.x/2.x 호환)
+├─ server/orchestrator_mcp.py        # 공유 상태 서버 (32개 도구, mcp SDK 1.x/2.x 호환)
 ├─ agents/                           # 서브에이전트 7종 (scripts/gen_agents.py 로 생성)
 │   dfir-triage · dfir-malware-static · dfir-malware-dynamic · dfir-forensics
 │   dfir-threat-hunter · dfir-judge · dfir-reporter

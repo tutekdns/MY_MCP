@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -36,6 +37,20 @@ IOC_KO = {"hash": "해시", "sample": "샘플", "file": "파일/경로", "domain
           "url": "URL", "email": "이메일", "mutex": "뮤텍스", "registry": "레지스트리",
           "service": "서비스", "scheduled_task": "예약 작업", "certificate": "인증서"}
 SEV_ORDER = ["info", "low", "medium", "high", "critical"]
+
+
+def _superseded_line(i: dict) -> str:
+    summary = i.get("summary") or ""
+    m = re.search(r"\s*\[superseded: (.*?)\]\s*$", summary)
+    reason = m.group(1) if m else ""
+    prev = summary[:m.start()] if m else summary
+    role = ROLE_KO.get(i["worker_role"], i["worker_role"])
+    out = f"이전 시도(작업 #{i['id']}, {role}) 결과는 재분석으로 대체되었다."
+    if prev:
+        out += f" 이전 결과: {prev}."
+    if reason:
+        out += f" 사유: {reason}."
+    return out
 
 
 def todo(what: str) -> dict:
@@ -66,6 +81,9 @@ def evidence_rows(ev: list) -> list[list[str]]:
 def build(bundle: dict, template: str) -> dict:
     case = bundle["case"]
     ctype = case.get("case_type") or "malware"
+    cons = case.get("constraints") or {}
+    static_only = bool(cons.get("static_only"))
+    superseded = bundle.get("superseded_intents", [])
     title, kicker, short_kind = DOC_KIND.get(ctype, DOC_KIND["mixed"])
     ents = bundle.get("entities", [])
     by_id = {e["id"]: e for e in ents}
@@ -110,7 +128,7 @@ def build(bundle: dict, template: str) -> dict:
             *([["SHA-256", attrs["sha256"]]] if attrs.get("sha256") else []),
             ["분류", "[TODO] 예: 드로퍼 / 백도어 / 랜섬웨어 / 침해 호스트"],
             ["위험도", SEV_KO[SEV_ORDER[max_sev]] if max_sev is not None else "[TODO]"],
-            ["분석 범위", case.get("scope", "")],
+            ["분석 범위", case.get("scope", "") + (" — 정적 분석만 (샘플 실행 금지)" if static_only else "")],
             ["판정 현황", f"확정 {len(confirmed)} · 보강 필요/미판정 {len(unverified)} · 기각 {len(rejected)} · 미해결 질문 {len(unknowns)}"],
             ["분석 일자 / 환경", f"{date} / [TODO] FlareVM (Windows 10 x64) 등"],
         ],
@@ -229,7 +247,18 @@ def build(bundle: dict, template: str) -> dict:
     if ctype in ("malware", "mixed") or by_role("malware-static", "malware-dynamic", "triage"):
         ch.append({"title": "정적 분석 — 주요 로직", "short": "정적 분석",
                    "blocks": section(("triage", "malware-static"))})
-        ch.append({"title": "동적 분석", "blocks": section(("malware-dynamic",))})
+        if static_only:
+            pass  # 실행 금지 케이스: 동적 분석 장을 만들지 않고 결론의 '한계'에 명시
+        else:
+            dyn = []
+            if superseded:
+                dyn += [{"type": "callout", "kind": "note", "title": "재분석",
+                         "lines": [_superseded_line(i) for i in superseded]
+                         + ["이 장은 스냅샷 복원 후 처음부터 다시 수행한 결과만 담는다. 이전 시도 대비 추가로 확인한 범위는 아래 서술에 표시한다."]}]
+            if cons.get("network"):
+                dyn.append({"type": "small", "text": "실행 조건: VM 네트워크 어댑터 끊김 · FakeNet 응답만 사용 · 호스트 저장 없음"
+                            + (" · 랜섬웨어는 미끼 파일 폴더에서만 실행" if cons.get("ransomware_decoy_only") else "")})
+            ch.append({"title": "동적 분석", "blocks": section(("malware-dynamic",), dyn)})
 
     tl = bundle.get("timeline", [])
     if ctype in ("incident", "mixed") or by_role("forensics") or tl:
@@ -286,10 +315,12 @@ def build(bundle: dict, template: str) -> dict:
 
     concl = [todo("결론 1문단"), {"type": "h2", "text": "즉시 조치"}, todo("bullets"),
              {"type": "h2", "text": "예방"}, todo("bullets")]
-    if unknowns or unverified:
-        concl += [{"type": "h2", "text": "한계 및 추가 분석 권고"},
-                  {"type": "bullets", "items": [f"(미해결) {u['title']}" for u in unknowns] +
-                   [f"(미확정) {n['title']} — {VERDICT_KO.get(n['status'])}" for n in unverified]}]
+    limits = [f"(미해결) {u['title']}" for u in unknowns] + \
+             [f"(미확정) {n['title']} — {VERDICT_KO.get(n['status'])}" for n in unverified]
+    if static_only:
+        limits.insert(0, "사용자 지시에 따라 샘플을 실행하지 않았다(정적 분석만). 런타임에만 드러나는 동작은 확인 범위 밖이다.")
+    if limits:
+        concl += [{"type": "h2", "text": "한계 및 추가 분석 권고"}, {"type": "bullets", "items": limits}]
     concl += [{"type": "h2", "text": "참고 자료"}, todo("참고 자료 목록")]
     ch.append({"title": "결론 및 대응 권고", "short": "결론", "blocks": concl})
 

@@ -55,11 +55,26 @@ VERDICTS = ("confirmed", "rejected", "needs_evidence")
 # goal proof (goals.proof) are columns.
 EDGE_RELS = ("derived_from", "contradicts", "resolves", "relates")
 
+# Case-level constraints (set at intake from the user's words, enforced where possible).
+CONSTRAINT_KEYS = {
+    "static_only": "bool — 샘플 실행 금지. malware-dynamic intent 를 서버가 거부한다.",
+    "network": "str — 'fakenet_only'(기본): VM 어댑터 끊김 + FakeNet 으로만 응답, 호스트 저장 금지",
+    "snapshot_managed_by_user": "bool — 사용자가 스냅샷을 관리함. 작업자는 새로 찍지 않고 기록만.",
+    "ransomware_decoy_only": "bool — 랜섬웨어는 미끼 파일만 둔 폴더에서만 실행",
+    "fresh_start": "bool — 이전 세션의 기억·결과를 재사용하지 않음 (기본 true)",
+    "tool_paths": "dict — 예: {'ida': 'E:\\IDA Professional 9.1'}",
+    "sample_paths": "list — VM 안의 분석 대상 경로",
+}
+DEFAULT_CONSTRAINTS = {"static_only": False, "network": "fakenet_only",
+                       "snapshot_managed_by_user": False, "ransomware_decoy_only": True,
+                       "fresh_start": True}
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS cases(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, scope TEXT, case_type TEXT,
-  tlp TEXT DEFAULT 'AMBER', status TEXT DEFAULT 'open', created_at REAL, closed_at REAL);
+  tlp TEXT DEFAULT 'AMBER', status TEXT DEFAULT 'open', constraints TEXT DEFAULT '{}',
+  created_at REAL, closed_at REAL);
 CREATE TABLE IF NOT EXISTS goals(
   id INTEGER PRIMARY KEY, case_id INTEGER, text TEXT, domain TEXT,
   success_criteria TEXT, status TEXT DEFAULT 'open', proof TEXT, created_at REAL);
@@ -86,7 +101,8 @@ CREATE TABLE IF NOT EXISTS anchors(
   node_id INTEGER, entity_id INTEGER, PRIMARY KEY(node_id, entity_id));
 CREATE TABLE IF NOT EXISTS timeline(
   id INTEGER PRIMARY KEY, case_id INTEGER, ts TEXT, source TEXT, host TEXT,
-  event TEXT, detail TEXT, entity_id INTEGER, node_id INTEGER, intent_id INTEGER);
+  event TEXT, detail TEXT, entity_id INTEGER, node_id INTEGER, intent_id INTEGER,
+  superseded INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS traces(
   id INTEGER PRIMARY KEY, case_id INTEGER, intent_id INTEGER, step INTEGER,
   tool TEXT, summary TEXT, output_excerpt TEXT, ts REAL);
@@ -138,6 +154,12 @@ def db():
 def _init() -> None:
     with db() as con:
         con.executescript(SCHEMA)
+        # migrate databases created by v0.1.0
+        for table, col, ddl in (("cases", "constraints", "TEXT DEFAULT '{}'"),
+                                ("timeline", "superseded", "INTEGER DEFAULT 0")):
+            cols = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
 
 def _rows(cur) -> list[dict]:
@@ -145,7 +167,7 @@ def _rows(cur) -> list[dict]:
     for r in cur.fetchall():
         d = dict(r)
         for k in ("depends_on", "entity_ids", "attrs", "attack_ids", "evidence", "inputs",
-                  "required_evidence", "proof"):
+                  "required_evidence", "proof", "constraints"):
             if k in d and isinstance(d[k], str) and d[k][:1] in "[{":
                 try:
                     d[k] = json.loads(d[k])
@@ -253,16 +275,47 @@ def _role_domain(role: str | None) -> str | None:
 # =========================================================================== PLANNER
 @mcp.tool()
 def create_case(title: str, scope: str, case_type: str = "malware",
-                tlp: str = "AMBER") -> dict:
+                tlp: str = "AMBER", constraints: dict | None = None) -> dict:
     """[planner] Open a new case.
     case_type: malware | incident | hunt | mixed (drives the report skeleton).
-    scope: what is in/out of scope (sample paths, hosts, time window, evidence sources)."""
+    scope: what is in/out of scope (sample paths, hosts, time window, evidence sources).
+    constraints: the user's hard conditions, merged over defaults —
+      static_only (bool), network ('fakenet_only'), snapshot_managed_by_user (bool),
+      ransomware_decoy_only (bool), fresh_start (bool), tool_paths (dict), sample_paths (list).
+    Every worker receives these with claim_intent."""
+    merged = {**DEFAULT_CONSTRAINTS, **(constraints or {})}
+    unknown = set(merged) - set(CONSTRAINT_KEYS)
+    if unknown:
+        raise ValueError(f"unknown constraint keys {sorted(unknown)}; allowed: {CONSTRAINT_KEYS}")
     with db() as con:
         cur = con.execute(
-            "INSERT INTO cases(title,scope,case_type,tlp,created_at) VALUES (?,?,?,?,?)",
-            (title, scope, case_type, tlp, _now()),
+            "INSERT INTO cases(title,scope,case_type,tlp,constraints,created_at) VALUES (?,?,?,?,?,?)",
+            (title, scope, case_type, tlp, json.dumps(merged, ensure_ascii=False), _now()),
         )
-        return {"case_id": cur.lastrowid}
+        return {"case_id": cur.lastrowid, "constraints": merged}
+
+
+@mcp.tool()
+def set_constraints(case_id: int, constraints: dict) -> dict:
+    """[planner] Update case constraints mid-investigation (merge), e.g. the user says
+    '정적 분석만, 실행하면 안돼' → {"static_only": true}. Queued malware-dynamic intents are
+    cancelled when static_only becomes true."""
+    unknown = set(constraints) - set(CONSTRAINT_KEYS)
+    if unknown:
+        raise ValueError(f"unknown constraint keys {sorted(unknown)}; allowed: {CONSTRAINT_KEYS}")
+    with db() as con:
+        c = _case_or_raise(con, case_id)
+        merged = {**(c.get("constraints") or {}), **constraints}
+        con.execute("UPDATE cases SET constraints=? WHERE id=?",
+                    (json.dumps(merged, ensure_ascii=False), case_id))
+        cancelled = []
+        if merged.get("static_only"):
+            for r in con.execute("SELECT id FROM intents WHERE case_id=? AND worker_role='malware-dynamic' "
+                                 "AND status='queued'", (case_id,)).fetchall():
+                con.execute("UPDATE intents SET status='failed', summary='cancelled: static_only' WHERE id=?",
+                            (r["id"],))
+                cancelled.append(r["id"])
+        return {"constraints": merged, "cancelled_intents": cancelled}
 
 
 @mcp.tool()
@@ -332,7 +385,11 @@ def assign_intent(case_id: int, worker_role: str, objective: str, goal_id: int |
     host, or touches the network — the worker must obtain human approval first."""
     _check(worker_role, WORKER_ROLES, "worker_role")
     with db() as con:
-        _case_or_raise(con, case_id)
+        c = _case_or_raise(con, case_id)
+        cons = c.get("constraints") or {}
+        if cons.get("static_only") and worker_role == "malware-dynamic":
+            return {"error": "refused: case is static_only (사용자 지시: 샘플 실행 금지). "
+                             "런타임 확인이 필요한 질문은 unknown 으로 남기고 보고서 '한계'로 보내세요."}
         dup = con.execute(
             "SELECT id FROM intents WHERE case_id=? AND worker_role=? AND objective=? "
             "AND status IN ('queued','claimed','done')", (case_id, worker_role, objective),
@@ -428,7 +485,7 @@ def get_timeline(case_id: int, host: str | None = None, start: str | None = None
                  end: str | None = None, limit: int = 500) -> list[dict]:
     """[shared] Unified forensic timeline (ISO-8601 UTC timestamps sort lexically)."""
     with db() as con:
-        sql, args = "SELECT * FROM timeline WHERE case_id=?", [case_id]
+        sql, args = "SELECT * FROM timeline WHERE case_id=? AND superseded=0", [case_id]
         if host:
             sql += " AND host=?"
             args.append(host)
@@ -459,6 +516,13 @@ def claim_intent(intent_id: int, worker_name: str) -> dict:
             f"SELECT id,kind,value,attrs FROM entities WHERE id IN ({','.join('?' * len(it['entity_ids']))})",
             it["entity_ids"])) if it["entity_ids"] else []
         it["goal"] = _one(con, "SELECT text,success_criteria FROM goals WHERE id=?", (it["goal_id"],)) if it["goal_id"] else None
+        case = _one(con, "SELECT constraints FROM cases WHERE id=?", (it["case_id"],)) or {}
+        it["case_constraints"] = case.get("constraints") or {}
+        prev = _rows(con.execute(
+            "SELECT id,objective,summary FROM intents WHERE case_id=? AND worker_role=? AND status='superseded'",
+            (it["case_id"], it["worker_role"])))
+        if prev:
+            it["previous_attempts"] = prev  # 재분석: 이전 시도에서 막힌 지점을 넘어서야 한다
         return it
 
 
@@ -632,6 +696,28 @@ def complete_intent(intent_id: int, summary: str, status: str = "done") -> dict:
         return {"ok": True}
 
 
+@mcp.tool()
+def supersede_intent_results(intent_id: int, reason: str) -> dict:
+    """[planner] 재분석: an earlier attempt (typically malware-dynamic before anti-analysis
+    bypass) is replaced. Its facts, findings, unknowns and timeline rows are marked
+    'superseded' (kept for history, excluded from reports); the intent becomes 'superseded'
+    and its todo goes back to 'ready'. Then assign a fresh intent — the worker will see the
+    previous attempt's summary in claim_intent.previous_attempts."""
+    with db() as con:
+        it = _one(con, "SELECT * FROM intents WHERE id=?", (intent_id,))
+        if not it:
+            raise ValueError("intent not found")
+        n = con.execute("UPDATE nodes SET status='superseded', updated_at=? WHERE intent_id=? AND type<>'hint'",
+                        (_now(), intent_id)).rowcount
+        t = con.execute("UPDATE timeline SET superseded=1 WHERE intent_id=?", (intent_id,)).rowcount
+        con.execute("UPDATE intents SET status='superseded', summary=COALESCE(summary,'')||? WHERE id=?",
+                    (f" [superseded: {reason}]", intent_id))
+        if it["todo_id"]:
+            con.execute("UPDATE todos SET status='ready', intent_id=NULL, note=?, updated_at=? WHERE id=?",
+                        (f"재분석: {reason}", _now(), it["todo_id"]))
+        return {"ok": True, "nodes_superseded": n, "timeline_rows_superseded": t}
+
+
 # =========================================================================== JUDGE
 @mcp.tool()
 def list_pending_findings(case_id: int) -> list[dict]:
@@ -722,13 +808,14 @@ def export_case_bundle(case_id: int, out_path: str) -> dict:
             "case": c,
             "goals": _rows(con.execute("SELECT * FROM goals WHERE case_id=?", (case_id,))),
             "todos": _rows(con.execute("SELECT * FROM todos WHERE case_id=? ORDER BY seq", (case_id,))),
-            "intents": _rows(con.execute("SELECT * FROM intents WHERE case_id=? ORDER BY id", (case_id,))),
+            "intents": _rows(con.execute("SELECT * FROM intents WHERE case_id=? AND status<>'superseded' ORDER BY id", (case_id,))),
             "entities": _rows(con.execute("SELECT * FROM entities WHERE case_id=? ORDER BY kind,id", (case_id,))),
-            "nodes": _rows(con.execute("SELECT * FROM nodes WHERE case_id=? ORDER BY id", (case_id,))),
+            "nodes": _rows(con.execute("SELECT * FROM nodes WHERE case_id=? AND status IS NOT 'superseded' ORDER BY id", (case_id,))),
             "anchors": _rows(con.execute("SELECT a.* FROM anchors a JOIN nodes n ON n.id=a.node_id WHERE n.case_id=?", (case_id,))),
             "edges": _rows(con.execute("SELECT e.* FROM edges e JOIN nodes n ON n.id=e.src WHERE n.case_id=?", (case_id,))),
             "judgments": _rows(con.execute("SELECT j.* FROM judgments j JOIN nodes n ON n.id=j.finding_id WHERE n.case_id=? ORDER BY j.id", (case_id,))),
-            "timeline": _rows(con.execute("SELECT * FROM timeline WHERE case_id=? ORDER BY ts", (case_id,))),
+            "timeline": _rows(con.execute("SELECT * FROM timeline WHERE case_id=? AND superseded=0 ORDER BY ts", (case_id,))),
+            "superseded_intents": _rows(con.execute("SELECT id,worker_role,objective,summary FROM intents WHERE case_id=? AND status='superseded' ORDER BY id", (case_id,))),
             "artifacts": _rows(con.execute("SELECT * FROM artifacts WHERE case_id=? ORDER BY id", (case_id,))),
             "env_changes": _rows(con.execute("SELECT * FROM env_changes WHERE case_id=? ORDER BY id", (case_id,))),
         }

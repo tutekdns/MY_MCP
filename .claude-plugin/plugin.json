@@ -1,7 +1,18 @@
 {
   "name": "dfir-orchestrator",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ARTEX-style multi-agent DFIR orchestration for Claude Code: Planner + triage / malware static / malware dynamic / digital forensics / threat hunting workers over a shared case graph, an independent Judge that verifies every finding, and a Reporter that renders house-style Korean PDF reports. Works with FlareVM MCP and REA.",
-  "author": { "name": "Taehun Kang", "email": "taehun.kang@monitorapp.com" },
-  "keywords": ["dfir", "malware-analysis", "forensics", "threat-hunting", "multi-agent", "flarevm", "rea"]
+  "author": {
+    "name": "Taehun Kang",
+    "email": "taehun.kang@monitorapp.com"
+  },
+  "keywords": [
+    "dfir",
+    "malware-analysis",
+    "forensics",
+    "threat-hunting",
+    "multi-agent",
+    "flarevm",
+    "rea"
+  ]
 }
