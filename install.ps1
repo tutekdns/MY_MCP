@@ -268,6 +268,9 @@ else {
 }
 
 # ================================================================== 6. tools + MCP servers
+# FLARE-VM MCP drives FLARE-VM tools, so it is only installed once FLARE-VM is present in the VM
+$flareVmReady = [bool]$installed -or -not $SkipFlareVm
+
 Step 6 "analysis MCP servers (REA, forensics, IDA Pro, x64dbg) + hub"
 Write-GuestSecret $s "C:\dfir\autologon.dat"
 $ta = @{ IdaDir = $IdaDir; HubPort = $HubPort; EvidenceRoots = $EvidenceRoots; AnalysisUser = $GuestUser }
@@ -328,7 +331,8 @@ if (-not $SkipHost) {
   }
 
   $flareName = "flarevm-mcp"
-  if (-not $SkipFlareVmMcp) {
+  if (-not $SkipFlareVmMcp -and -not $flareVmReady) { Warn "FLARE-VM is not installed in the VM — FLARE-VM MCP skipped (re-run without -SkipFlareVm)" }
+  elseif (-not $SkipFlareVmMcp) {
     # zixuantemp/flarevm-mcp is pure Python (mcp, pywinrm, keyring, requests). Its only Linux piece is the
     # smbclient binary for transfers > 8 KB; host\smbclient_shim provides those two commands (put/get)
     # with the Windows SMB client. Password → Windows Credential Manager (keyring), not a file.

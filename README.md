@@ -165,6 +165,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX Path>' -Gu
 | 9 | 호스트: **FLARE-VM MCP 를 Windows 에 직접 설치**(전용 Python 가상환경, VM IP·계정·스냅샷 설정까지 `.env` 자동 작성, VM 비밀번호는 Windows 자격 증명 관리자에 저장), Claude Desktop 설정에 MCP 등록(기존 설정 백업), 오케스트레이터 플러그인, 에이전트 도구 목록 재생성 |
 | 10 | MCP 허브 응답 확인 |
 
+FLARE-VM MCP 는 VM 에 FLARE-VM 이 설치된 것을 확인한 뒤에만 호스트에 설치된다(5단계 → 9단계). FLARE-VM 이 없으면 건너뛰고 경고한다.
+
 다시 실행해도 안전하다 — 끝난 단계(FLARE-VM, Node 22, 도구)는 감지해서 건너뛴다.
 VM 쪽 결과는 VM 안 `C:\dfir\install_summary.json`, 로그는 `C:\dfir\*.log` 에 남는다.
 
