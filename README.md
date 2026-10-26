@@ -144,6 +144,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX Path>' -Gu
 | `-IdaDir '<IDA 경로>'` | VM 안 IDA 설치 폴더. 생략하면 자동 탐색, 없으면 IDA Pro MCP 건너뜀 |
 | `-FlareVmMcpRepo '<git 주소>'` | FLARE-VM MCP 저장소 (기본 `https://github.com/zixuantemp/flarevm-mcp`) |
 | `-SkipFlareVmMcp` | FLARE-VM MCP 설치 생략 |
+| `-Name '<이름>'` | 이미 FLARE-VM MCP 가 있는 호스트에 **따로 설치** (예: `test` → `flarevm-mcp-test`, `vm-test-rea`, 비밀번호 항목 `flarevm-test`). 기존 등록·설정·비밀번호는 건드리지 않는다. 생략했는데 다른 `flarevm-mcp` 등록이 있으면 설치 시작 전에 멈춘다 |
 | `-FlareTimeoutHours <시간>` | FLARE-VM 설치를 기다리는 최대 시간 (기본 8). 넘으면 스크립트만 멈추고 VM 안 설치는 계속된다 — 같은 명령을 다시 실행하면 이어서 기다린다 |
 | `-EvidenceRoots '<경로>'` | 포렌식 MCP 가 읽을 VM 안 증거 폴더 (기본 `E:\evidence`) |
 | `-SkipSymbols` | Volatility 심볼 팩(약 1GB) 생략 — 메모리 분석을 안 할 때 |
@@ -176,7 +177,7 @@ VM 쪽 결과는 VM 안 `C:\dfir\install_summary.json`, 로그는 `C:\dfir\*.log
 
 **FLARE-VM MCP** — `%USERPROFILE%\flarevm-mcp` 에 설치되고(가상환경 `%USERPROFILE%\.flarevm-mcp\venv`), 설정은
 `%USERPROFILE%\flarevm-mcp\.env`(비밀번호 없음). VM 비밀번호는 **Windows 자격 증명 관리자**(일반 자격 증명 `flarevm`)에 저장된다.
-FLARE-VM MCP 는 원래 리눅스의 `smbclient` 로 8KB 넘는 파일을 옮기는데, 이 저장소의 `host\smbclient_shim` 이 같은 명령(put/get)을
+FLARE-VM MCP 는 원래 리눅스의 `smbclient` 로 8KB 넘는 파일을 옮기는데, 이 저장소의 `host\flarevm_win` 이 같은 명령(put/get)을
 Windows SMB 로 처리하는 `smbclient.exe` 를 가상환경에 넣어 준다. 스냅샷은 VMware `vmrun.exe` 를 직접 사용한다.
 
 * 호스트 → VM 업로드: **바탕화면** 또는 **다운로드** 폴더에 있는 파일만 (그 밖의 경로는 FLARE-VM MCP 가 거부)

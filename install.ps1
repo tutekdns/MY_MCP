@@ -34,6 +34,7 @@
 param(
   [Parameter(Mandatory = $true)][string]$VmxPath,
   [Parameter(Mandatory = $true)][string]$GuestUser,
+  [string]$Name = "",                      # instance name — install next to an existing setup (e.g. test → flarevm-mcp-test, vm-test-rea)
   [string]$IdaDir = "",                    # IDA install folder inside the VM (auto-detected)
   [string]$FlareVmMcpRepo = "https://github.com/zixuantemp/flarevm-mcp",
   [string]$FlareVmConfig = "",             # optional FLARE-VM config.xml (path in VM or URL)
@@ -155,6 +156,21 @@ if (-not $VmrunPath) {
 }
 if (-not $VmrunPath) { throw "vmrun.exe not found — VMware Workstation is required (or pass -VmrunPath)" }
 $script:VmrunPath = $VmrunPath; Ok "vmrun: $VmrunPath"
+# names used on the host — with -Name nothing of an existing setup is touched
+if ($Name -and $Name -notmatch '^[a-z0-9][a-z0-9-]{0,19}$') { throw "-Name: lower-case letters, digits and '-' only (max 20)" }
+$sfx = if ($Name) { "-$Name" } else { "" }
+$flareName = "flarevm-mcp$sfx"
+$vmPrefix = if ($Name) { "vm-$Name-" } else { "vm-" }
+$fmRoot = Join-Path $env:USERPROFILE ".flarevm-mcp$sfx"; $fmSrc = Join-Path $env:USERPROFILE "flarevm-mcp$sfx"
+$kService = "flarevm$sfx"
+if (-not $SkipHost -and -not $SkipFlareVmMcp) {
+  $dcfg = Join-Path $env:APPDATA "Claude\claude_desktop_config.json"
+  $prev = if (Test-Path $dcfg) { (Get-Content $dcfg -Raw | ConvertFrom-Json).mcpServers.$flareName }
+  if ($prev -and "$($prev.command)" -notlike "$fmRoot\*") {
+    throw "Claude Desktop already has an MCP named '$flareName' that this installer did not create ($($prev.command)). Re-run with -Name <name> (e.g. -Name test) to install next to it without changing it."
+  }
+}
+if ($Name) { Ok "instance '$Name' → $flareName, ${vmPrefix}<server>, $fmSrc" }
 if (-not ((Vmrun list) -match [regex]::Escape($VmxPath))) { Info "starting the VM"; Vmrun start $VmxPath gui | Out-Null }
 Wait-Tools 300; Ok "VMware Tools running in the VM"
 foreach ($t in @(@{ c = 'python'; id = 'Python.Python.3.12' }, @{ c = 'git'; id = 'Git.Git' }, @{ c = 'node'; id = 'OpenJS.NodeJS.LTS' })) {
@@ -339,31 +355,29 @@ if (-not $SkipHost) {
   $desktop['dfir-orchestrator'] = @{ command = $py; args = @((Join-Path $pluginDir "server\orchestrator_mcp.py"));
                                      env = @{ DFIR_ORCH_DB = (Join-Path $env:USERPROFILE ".dfir\orchestrator.db") } }
   foreach ($n in @($hubServers)) {
-    $desktop["vm-$n"] = @{ command = "cmd"; args = @("/c", "npx", "-y", "mcp-remote", "http://${vmIp}:$HubPort/servers/$n/sse", "--allow-http", "--transport", "sse-only") }
+    $desktop["$vmPrefix$n"] = @{ command = "cmd"; args = @("/c", "npx", "-y", "mcp-remote", "http://${vmIp}:$HubPort/servers/$n/sse", "--allow-http", "--transport", "sse-only") }
   }
 
-  $flareName = "flarevm-mcp"
   if (-not $SkipFlareVmMcp -and -not $flareVmReady) { Warn "FLARE-VM is not installed in the VM — FLARE-VM MCP skipped (re-run without -SkipFlareVm)" }
   elseif (-not $SkipFlareVmMcp) {
     # zixuantemp/flarevm-mcp is pure Python (mcp, pywinrm, keyring, requests). Its only Linux piece is the
     # smbclient binary for transfers > 8 KB; host\smbclient_shim provides those two commands (put/get)
     # with the Windows SMB client. Password → Windows Credential Manager (keyring), not a file.
-    $fmRoot = Join-Path $env:USERPROFILE ".flarevm-mcp"; $fmVenv = Join-Path $fmRoot "venv"
-    $fmSrc = Join-Path $env:USERPROFILE "flarevm-mcp"
+    $fmVenv = Join-Path $fmRoot "venv"
     New-Item -ItemType Directory -Force -Path $fmRoot | Out-Null
     if (Test-Path (Join-Path $fmSrc ".git")) { git -C $fmSrc pull --ff-only --quiet } else { git clone --quiet $FlareVmMcpRepo $fmSrc }
     if ($LASTEXITCODE -ne 0) { throw "git clone/pull of $FlareVmMcpRepo failed" }
     if (-not (Test-Path (Join-Path $fmVenv "Scripts\python.exe"))) { & $py -m venv $fmVenv }
     $fmPy = Join-Path $fmVenv "Scripts\python.exe"
     & $fmPy -m pip install --quiet --upgrade pip
-    & $fmPy -m pip install --quiet -e $fmSrc (Join-Path $Repo "host\smbclient_shim")
+    & $fmPy -m pip install --quiet -e $fmSrc (Join-Path $Repo "host\flarevm_win")
     if ($LASTEXITCODE -ne 0) { throw "pip install of flarevm-mcp failed" }
     $prevEnc = $OutputEncoding; $OutputEncoding = New-Object Text.UTF8Encoding($false)
-    $script:GuestPw | & $fmPy -c "import sys,keyring; keyring.set_password('flarevm', sys.argv[1], sys.stdin.readline().rstrip('\r\n'))" $GuestUser
+    $script:GuestPw | & $fmPy -c "import sys,keyring; keyring.set_password(sys.argv[1], sys.argv[2], sys.stdin.readline().rstrip('\r\n'))" $kService $GuestUser
     $OutputEncoding = $prevEnc
     if ($LASTEXITCODE -ne 0) { throw "could not store the VM password in Windows Credential Manager" }
     $envLines = @(
-      "# written by MY_MCP install.ps1 — password is in Windows Credential Manager (keyring service 'flarevm')",
+      "# written by MY_MCP install.ps1 — password is in Windows Credential Manager (keyring service '$kService')",
       "FLAREVM_HOST=$vmIp", "FLAREVM_USER=$GuestUser",
       "FLAREVM_SMB_SHARE=KaliShare", "FLAREVM_SMB_LOCAL_PATH=C:\Share",
       "KALI_IP=$hostIp", "FLAREVM_VM_ID=$VmxPath", "FLAREVM_CLEAN_SNAPSHOT=clean")
@@ -372,11 +386,11 @@ if (-not $SkipHost) {
     # vmrun.exe must be on PATH for the server's built-in VMware snapshot support
     $fmPath = (Join-Path $fmVenv "Scripts") + ";" + (Split-Path $VmrunPath) + ";" + [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $env:PATH_BAK = $env:Path; $env:Path = $fmPath
-    $chk = & $fmPy -c "from flarevm_mcp import config, integrity; config.require_host(); assert config.get_password(); print(config.winrm_endpoint(), integrity._hypervisor())" 2>&1
+    $chk = & $fmPy -c "import sys,keyring; from flarevm_mcp import config, integrity; config._password_cache = keyring.get_password(sys.argv[1], config.FLAREVM_USER); config.require_host(); assert config.get_password(); print(config.winrm_endpoint(), integrity._hypervisor())" $kService 2>&1
     $env:Path = $env:PATH_BAK
     if ($LASTEXITCODE -ne 0) { throw "FLARE-VM MCP self-check failed: $chk" }
-    $fmExe = Join-Path $fmVenv "Scripts\flarevm-mcp.exe"
-    $desktop[$flareName] = @{ command = $fmExe; args = @(); env = @{ PATH = $fmPath } }
+    $fmExe = Join-Path $fmVenv "Scripts\flarevm-mcp-dfir.exe"   # = flarevm-mcp, password from $kService
+    $desktop[$flareName] = @{ command = $fmExe; args = @(); env = @{ PATH = $fmPath; FLAREVM_KEYRING_SERVICE = $kService } }
     Ok "FLARE-VM MCP → $fmSrc  (self-check: $($chk | Select-Object -Last 1))"
     Info "VM 으로 올릴 파일: 바탕화면/다운로드 폴더 · VM 에서 받은 파일: 바탕화면\analysis"
   } else { Warn "-SkipFlareVmMcp — FLARE-VM MCP not installed" }
@@ -385,17 +399,22 @@ if (-not $SkipHost) {
   Ok "Claude Desktop config updated ($($desktop.Keys -join ', ')) — restart Claude Desktop"
   if (Get-Command claude -ErrorAction SilentlyContinue) {
     foreach ($n in @($hubServers)) {
-      & claude mcp remove --scope user "vm-$n" 2>$null | Out-Null
-      & claude mcp add --scope user --transport sse "vm-$n" "http://${vmIp}:$HubPort/servers/$n/sse" | Out-Null
+      & claude mcp remove --scope user "$vmPrefix$n" 2>$null | Out-Null
+      & claude mcp add --scope user --transport sse "$vmPrefix$n" "http://${vmIp}:$HubPort/servers/$n/sse" | Out-Null
     }
     if ($desktop.Contains($flareName)) {
       & claude mcp remove --scope user $flareName 2>$null | Out-Null
-      & claude mcp add --scope user -e "PATH=$fmPath" $flareName -- $fmExe | Out-Null
+      & claude mcp add --scope user -e "PATH=$fmPath" -e "FLAREVM_KEYRING_SERVICE=$kService" $flareName -- $fmExe | Out-Null
     }
-    Ok "Claude Code: registered $(@($hubServers | ForEach-Object { "vm-$_" }) -join ', ')$(if ($desktop.Contains($flareName)) { ", $flareName" })"
+    Ok "Claude Code: registered $(@($hubServers | ForEach-Object { "$vmPrefix$_" }) -join ', ')$(if ($desktop.Contains($flareName)) { ", $flareName" })"
   }
-  & $py (Join-Path $pluginDir "scripts\gen_agents.py") --manual --forensics "vm-win-forensics" --rea "vm-rea" --flarevm $flareName | Out-Null
-  Ok "agent tool lists regenerated"
+  $genCmd = "python `"$(Join-Path $pluginDir 'scripts\gen_agents.py')`" --manual --forensics ${vmPrefix}win-forensics --rea ${vmPrefix}rea --flarevm $flareName"
+  if ($Name) {
+    Info "agents keep pointing at the existing setup. To point them at '$Name': $genCmd"
+  } else {
+    & $py (Join-Path $pluginDir "scripts\gen_agents.py") --manual --forensics "vm-win-forensics" --rea "vm-rea" --flarevm $flareName | Out-Null
+    Ok "agent tool lists regenerated"
+  }
 } else { Step 9 "host side (skipped)" }
 
 # ================================================================== 10. verify

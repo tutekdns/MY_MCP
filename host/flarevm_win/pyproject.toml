@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flarevm-win-helpers"
+version = "1.1.0"
+description = "Run zixuantemp/flarevm-mcp on a Windows host: smbclient stand-in (put/get) and a per-VM launcher"
+requires-python = ">=3.10"
+dependencies = ["keyring"]
+
+[project.scripts]
+smbclient = "smbclient_shim:main"
+flarevm-mcp-dfir = "flarevm_launch:main"
+
+[tool.setuptools]
+py-modules = ["smbclient_shim", "flarevm_launch"]
