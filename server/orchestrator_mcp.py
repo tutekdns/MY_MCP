@@ -134,6 +134,30 @@ mcp = FastMCP(
 )
 
 
+# Expected failures (bad argument, refused path, missing file) must reach the agent with their
+# message so it can correct itself. SDK 2.x only forwards ToolError text; anything else becomes
+# a generic "Error executing tool". Every tool is registered through _tool() for that reason.
+try:
+    from mcp.server.mcpserver.exceptions import ToolError
+except ModuleNotFoundError:  # SDK 1.x
+    from mcp.server.fastmcp.exceptions import ToolError
+import functools as _functools
+
+
+def _tool():
+    def deco(fn):
+        @_functools.wraps(fn)
+        def wrapper(*a, **kw):
+            try:
+                return fn(*a, **kw)
+            except ToolError:
+                raise
+            except (ValueError, PermissionError, FileNotFoundError, KeyError, RuntimeError) as e:
+                raise ToolError(f"{type(e).__name__}: {e}") from e
+        return mcp.tool()(wrapper)
+    return deco
+
+
 # --------------------------------------------------------------------------- db helpers
 def _now() -> float:
     return time.time()
@@ -273,7 +297,7 @@ def _role_domain(role: str | None) -> str | None:
 
 
 # =========================================================================== PLANNER
-@mcp.tool()
+@_tool()
 def create_case(title: str, scope: str, case_type: str = "malware",
                 tlp: str = "AMBER", constraints: dict | None = None) -> dict:
     """[planner] Open a new case.
@@ -295,7 +319,7 @@ def create_case(title: str, scope: str, case_type: str = "malware",
         return {"case_id": cur.lastrowid, "constraints": merged}
 
 
-@mcp.tool()
+@_tool()
 def set_constraints(case_id: int, constraints: dict) -> dict:
     """[planner] Update case constraints mid-investigation (merge), e.g. the user says
     '정적 분석만, 실행하면 안돼' → {"static_only": true}. Queued malware-dynamic intents are
@@ -318,7 +342,7 @@ def set_constraints(case_id: int, constraints: dict) -> dict:
         return {"constraints": merged, "cancelled_intents": cancelled}
 
 
-@mcp.tool()
+@_tool()
 def add_goal(case_id: int, text: str, domain: str, success_criteria: str) -> dict:
     """[planner] Add an investigation goal, e.g. 'Determine whether sample X is malicious',
     'Establish initial access vector on HOST-01', 'Hunt for the same TTP across the fleet'.
@@ -333,7 +357,7 @@ def add_goal(case_id: int, text: str, domain: str, success_criteria: str) -> dic
         return {"goal_id": cur.lastrowid}
 
 
-@mcp.tool()
+@_tool()
 def set_todolist(case_id: int, items: list[dict]) -> dict:
     """[planner] Record (or extend) the ordered, dependency-aware todolist ONCE; later wakes
     only update it. Each item: {"title", "worker_role", "depends_on": [seq...],
@@ -361,7 +385,7 @@ def set_todolist(case_id: int, items: list[dict]) -> dict:
             (case_id,)))}
 
 
-@mcp.tool()
+@_tool()
 def update_todo(todo_id: int, status: str, note: str = "") -> dict:
     """[planner] Mark a todo done / blocked / skipped (or back to pending)."""
     _check(status, ("pending", "ready", "in_progress", "done", "blocked", "skipped"), "status")
@@ -375,7 +399,7 @@ def update_todo(todo_id: int, status: str, note: str = "") -> dict:
         return {"ok": True}
 
 
-@mcp.tool()
+@_tool()
 def assign_intent(case_id: int, worker_role: str, objective: str, goal_id: int | None = None,
                   todo_id: int | None = None, inputs: dict | None = None,
                   entity_ids: list[int] | None = None, needs_approval: bool = False) -> dict:
@@ -410,7 +434,7 @@ def assign_intent(case_id: int, worker_role: str, objective: str, goal_id: int |
         return {"intent_id": iid}
 
 
-@mcp.tool()
+@_tool()
 def list_intents(case_id: int, status: str | None = None) -> list[dict]:
     """[shared] List intents (optionally by status: queued / claimed / done / failed)."""
     with db() as con:
@@ -424,7 +448,7 @@ def list_intents(case_id: int, status: str | None = None) -> list[dict]:
 
 
 # =========================================================================== SHARED READ
-@mcp.tool()
+@_tool()
 def case_overview(case_id: int) -> dict:
     """[shared] One-call situation picture: case, goals, todolist, intent counts, finding
     status counts, open unknowns, entity counts by kind, latest judgments."""
@@ -444,7 +468,7 @@ def case_overview(case_id: int) -> dict:
         }
 
 
-@mcp.tool()
+@_tool()
 def query_nodes(case_id: int, type: str | None = None, domain: str | None = None,
                 status: str | None = None, text: str | None = None, limit: int = 50) -> list[dict]:
     """[shared] Search facts / findings / hints / unknowns with their anchored entities."""
@@ -465,7 +489,7 @@ def query_nodes(case_id: int, type: str | None = None, domain: str | None = None
         return nodes
 
 
-@mcp.tool()
+@_tool()
 def query_entities(case_id: int, kind: str | None = None, text: str | None = None,
                    limit: int = 100) -> list[dict]:
     """[shared] Search the entity graph (hosts, files, processes, IOCs …)."""
@@ -480,7 +504,7 @@ def query_entities(case_id: int, kind: str | None = None, text: str | None = Non
         return _rows(con.execute(sql + " ORDER BY id LIMIT ?", args + [limit]))
 
 
-@mcp.tool()
+@_tool()
 def get_timeline(case_id: int, host: str | None = None, start: str | None = None,
                  end: str | None = None, limit: int = 500) -> list[dict]:
     """[shared] Unified forensic timeline (ISO-8601 UTC timestamps sort lexically)."""
@@ -499,7 +523,7 @@ def get_timeline(case_id: int, host: str | None = None, start: str | None = None
 
 
 # =========================================================================== WORKER
-@mcp.tool()
+@_tool()
 def claim_intent(intent_id: int, worker_name: str) -> dict:
     """[worker] Claim the intent you were given. Returns the objective, inputs and the
     anchored source entities. If needs_approval is true you MUST get explicit human
@@ -526,7 +550,7 @@ def claim_intent(intent_id: int, worker_name: str) -> dict:
         return it
 
 
-@mcp.tool()
+@_tool()
 def upsert_entity(case_id: int, kind: str, value: str, parent_id: int | None = None,
                   attrs: dict | None = None, intent_id: int | None = None) -> dict:
     """[worker] Add/merge an entity (dedup on kind+value). Use parent_id for containment:
@@ -536,7 +560,7 @@ def upsert_entity(case_id: int, kind: str, value: str, parent_id: int | None = N
         return {"entity_id": _upsert_entity(con, case_id, kind, value, parent_id, attrs, intent_id)}
 
 
-@mcp.tool()
+@_tool()
 def record_fact(case_id: int, intent_id: int, title: str, body: str,
                 evidence: list[dict], entity_ids: list[int] | None = None,
                 derived_from: list[int] | None = None) -> dict:
@@ -550,7 +574,7 @@ def record_fact(case_id: int, intent_id: int, title: str, body: str,
                                      derived_from=derived_from, status="observed")}
 
 
-@mcp.tool()
+@_tool()
 def submit_finding(case_id: int, intent_id: int, title: str, body: str, severity: str,
                    confidence: str, evidence: list[dict], attack_ids: list[str] | None = None,
                    entity_ids: list[int] | None = None, derived_from: list[int] | None = None,
@@ -568,14 +592,14 @@ def submit_finding(case_id: int, intent_id: int, title: str, body: str, severity
         return {"node_id": nid, "status": "pending"}
 
 
-@mcp.tool()
+@_tool()
 def record_hint(case_id: int, title: str, body: str, intent_id: int | None = None) -> dict:
     """[worker/main] A lead worth following that is not yet a fact (also used for human hints)."""
     with db() as con:
         return {"node_id": _add_node(con, case_id, "hint", title, body, intent_id, status="open")}
 
 
-@mcp.tool()
+@_tool()
 def record_unknown(case_id: int, intent_id: int, question: str, why_it_matters: str,
                    suggested_role: str | None = None) -> dict:
     """[worker] Log an open question another role should answer, e.g. static worker:
@@ -585,7 +609,7 @@ def record_unknown(case_id: int, intent_id: int, question: str, why_it_matters: 
         return {"node_id": _add_node(con, case_id, "unknown", question, body, intent_id, status="open")}
 
 
-@mcp.tool()
+@_tool()
 def resolve_unknown(unknown_id: int, resolution: str, by_node_id: int | None = None) -> dict:
     """[worker] Close an unknown, pointing at the fact/finding that answers it."""
     with db() as con:
@@ -596,7 +620,7 @@ def resolve_unknown(unknown_id: int, resolution: str, by_node_id: int | None = N
         return {"ok": True}
 
 
-@mcp.tool()
+@_tool()
 def add_timeline_events(case_id: int, events: list[dict], intent_id: int | None = None) -> dict:
     """[worker] Bulk-add timeline rows. Each: {"ts": ISO-8601 UTC, "source": "Sysmon 1 /
     $MFT / Prefetch / EVTX 4624 / pcap / procmon …", "host", "event", "detail",
@@ -612,7 +636,7 @@ def add_timeline_events(case_id: int, events: list[dict], intent_id: int | None 
         return {"added": len(events)}
 
 
-@mcp.tool()
+@_tool()
 def log_trace(case_id: int, intent_id: int, tool: str, summary: str,
               output_excerpt: str = "") -> dict:
     """[worker] Log one execution step (tool call + what it showed). Other workers can search
@@ -628,7 +652,7 @@ def log_trace(case_id: int, intent_id: int, tool: str, summary: str,
         return {"trace_id": cur.lastrowid, "step": step}
 
 
-@mcp.tool()
+@_tool()
 def search_worker_traces(case_id: int, query: str, exclude_intent_id: int | None = None,
                          limit: int = 20) -> list[dict]:
     """[worker] Full-text search over other workers' execution steps (FTS5 syntax)."""
@@ -642,7 +666,7 @@ def search_worker_traces(case_id: int, query: str, exclude_intent_id: int | None
         return _rows(con.execute(sql + " ORDER BY rank LIMIT ?", args + [limit]))
 
 
-@mcp.tool()
+@_tool()
 def get_worker_trace(intent_id: int, steps: list[int] | None = None) -> list[dict]:
     """[worker] Pull full trace steps of a given intent."""
     with db() as con:
@@ -653,7 +677,7 @@ def get_worker_trace(intent_id: int, steps: list[int] | None = None) -> list[dic
         return _rows(con.execute(sql + " ORDER BY step", args))
 
 
-@mcp.tool()
+@_tool()
 def register_artifact(case_id: int, kind: str, path: str, caption: str,
                       intent_id: int | None = None, node_id: int | None = None) -> dict:
     """[worker] Register a file for the report: kind = screenshot | diagram | pcap | csv |
@@ -667,7 +691,7 @@ def register_artifact(case_id: int, kind: str, path: str, caption: str,
         return {"artifact_id": cur.lastrowid}
 
 
-@mcp.tool()
+@_tool()
 def log_env_change(case_id: int, change: str, restore: str) -> dict:
     """[worker] Record any change made to the analysis environment and how it was restored
     (becomes 부록 '분석 환경 변경과 복원')."""
@@ -677,7 +701,7 @@ def log_env_change(case_id: int, change: str, restore: str) -> dict:
         return {"ok": True}
 
 
-@mcp.tool()
+@_tool()
 def complete_intent(intent_id: int, summary: str, status: str = "done") -> dict:
     """[worker] Finish your intent (done | failed) with a 1–3 sentence summary, then STOP."""
     _check(status, ("done", "failed"), "status")
@@ -696,7 +720,7 @@ def complete_intent(intent_id: int, summary: str, status: str = "done") -> dict:
         return {"ok": True}
 
 
-@mcp.tool()
+@_tool()
 def supersede_intent_results(intent_id: int, reason: str) -> dict:
     """[planner] 재분석: an earlier attempt (typically malware-dynamic before anti-analysis
     bypass) is replaced. Its facts, findings, unknowns and timeline rows are marked
@@ -719,7 +743,7 @@ def supersede_intent_results(intent_id: int, reason: str) -> dict:
 
 
 # =========================================================================== JUDGE
-@mcp.tool()
+@_tool()
 def list_pending_findings(case_id: int) -> list[dict]:
     """[judge] Findings awaiting a verdict (pending or needs_evidence), with evidence,
     anchored entities and the facts they derive from."""
@@ -740,7 +764,7 @@ def list_pending_findings(case_id: int) -> list[dict]:
         return rows
 
 
-@mcp.tool()
+@_tool()
 def judge_finding(finding_id: int, verdict: str, rationale: str,
                   required_evidence: list[str] | None = None,
                   adjusted_severity: str | None = None,
@@ -769,7 +793,7 @@ def judge_finding(finding_id: int, verdict: str, rationale: str,
         return {"ok": True, "unknowns_created": created}
 
 
-@mcp.tool()
+@_tool()
 def prove_goal(goal_id: int, finding_ids: list[int], conclusion: str) -> dict:
     """[judge] Close a goal. Every cited finding must already be 'confirmed'."""
     with db() as con:
@@ -786,7 +810,7 @@ def prove_goal(goal_id: int, finding_ids: list[int], conclusion: str) -> dict:
         return {"ok": True}
 
 
-@mcp.tool()
+@_tool()
 def set_goal_status(goal_id: int, status: str, reason: str) -> dict:
     """[judge] Mark a goal 'unprovable' or 'abandoned' (with reason) — e.g. stage-2 not obtained."""
     _check(status, ("open", "unprovable", "abandoned"), "status")
@@ -797,7 +821,7 @@ def set_goal_status(goal_id: int, status: str, reason: str) -> dict:
 
 
 # =========================================================================== REPORTER
-@mcp.tool()
+@_tool()
 def export_case_bundle(case_id: int, out_path: str) -> dict:
     """[reporter] Dump the whole case (goals, todos, intents, entities, nodes with
     verdicts, edges, timeline, artifacts, env changes) to a JSON file for report building.
@@ -831,7 +855,7 @@ def export_case_bundle(case_id: int, out_path: str) -> dict:
     return {"path": str(p), "stats": bundle["stats"]}
 
 
-@mcp.tool()
+@_tool()
 def close_case(case_id: int) -> dict:
     """[planner] Close the case after the report is delivered."""
     with db() as con:

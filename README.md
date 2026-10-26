@@ -89,10 +89,35 @@ dfir-orchestrator/
 │       ├─ examples/sample_report.json
 │       └─ fonts/                    # 나눔고딕·나눔고딕코딩 (OFL) — Windows 에선 맑은 고딕 자동 사용
 ├─ settings/settings.example.json    # 실행 계열 도구 'ask' 승인 게이트
+├─ setup.ps1                         # 원샷 설치 (호스트 + VM)
+├─ vm-mcp/win-forensics-mcp/         # VM 안에서 도는 Windows 포렌식 MCP (EZ Tools·Hayabusa·Chainsaw·Volatility 3)
 └─ scripts/gen_agents.py             # 서버 이름에 맞춰 에이전트 tools 목록 재생성
 ```
 
 ## 설치
+
+**원샷 설치 (권장)** — 호스트에서 한 번 실행하면 호스트와 지정한 VM 설정이 모두 끝난다.
+VMware 네트워크(VM 에 Host-only 어댑터)만 미리 설정해 두면 된다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
+  -VmxPath "C:\Users\<me>\Documents\Virtual Machines\reversing 담당\reversing 담당.vmx" `
+  -VmIP 192.168.247.128 -GuestUser vic -Snapshot -ApplyPermissions
+```
+
+| 단계 | 내용 |
+|---|---|
+| 1 | 사전 확인: Claude Code, Python, vmrun, VM 실행 여부, 호스트 전용망 주소, VM 계정(비밀번호는 저장 안 함) |
+| 2 | `-Snapshot` 시 변경 전 VM 스냅샷 |
+| 3 | 오프라인 번들 다운로드 (`vm-mcp/win-forensics-mcp/fetch_on_host.ps1`) |
+| 4 | VM 으로 복사 — WinRM (없으면 vmrun / VMware Tools) |
+| 5 | VM 안에서 설치 — 포렌식 도구·방화벽(호스트 IP만)·FakeNet 예외(445·5985·8091)·자동 시작 |
+| 6 | 호스트: 플러그인을 `~/.claude/skills/dfir-orchestrator` 에 설치, Python 의존성, `win-forensics` MCP 등록, 에이전트 재생성, (`-ApplyPermissions`) 권한 병합 |
+| 7 | VM 엔드포인트 응답 확인, `claude mcp list` |
+
+자세한 포렌식 MCP 설명은 `vm-mcp/win-forensics-mcp/README.md`.
+
+### 수동 설치
 
 전제: Claude Code 에 FlareVM MCP 와 REA 가 이미 등록되어 있어야 한다 (`claude mcp list`).
 Python 3.10+ 와 `pip install -r server/requirements.txt`.

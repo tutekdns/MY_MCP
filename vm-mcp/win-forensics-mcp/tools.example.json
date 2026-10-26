@@ -1,0 +1,36 @@
+{
+  "_comment": "Copy to tools.json. %DFIR_TOOLS% defaults to C:\\dfir\\tools (install_in_vm.ps1 sets it). Argument templates: plain strings are required, [\"flag\", \"{value}\"] groups are dropped when the value is empty. Verify Hayabusa/Chainsaw flags against '<tool> --help' for your version (forensics_tools_status shows paths).",
+  "tools": {
+    "MFTECmd":              {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\MFTECmd.exe"},
+    "PECmd":                {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\PECmd.exe"},
+    "AmcacheParser":        {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\AmcacheParser.exe"},
+    "AppCompatCacheParser": {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\AppCompatCacheParser.exe"},
+    "EvtxECmd":             {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\EvtxECmd\\EvtxECmd.exe"},
+    "RECmd":                {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\RECmd\\RECmd.exe",
+                             "default_batch": "%DFIR_TOOLS%\\EZ\\RECmd\\BatchExamples\\DFIRBatch.reb"},
+    "LECmd":                {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\LECmd.exe"},
+    "JLECmd":               {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\JLECmd.exe"},
+    "SBECmd":               {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\SBECmd.exe"},
+    "SrumECmd":             {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\SrumECmd.exe"},
+    "RBCmd":                {"group": "EZ", "path": "%DFIR_TOOLS%\\EZ\\RBCmd.exe"},
+
+    "Hayabusa": {"group": "EVTX", "path": "%DFIR_TOOLS%\\hayabusa\\hayabusa.exe",
+                 "args": ["csv-timeline", "{input_flag}", "{input}", "-o", "{output}",
+                          ["-m", "{min_level}"], "-w", "-q", "-C"]},
+    "Chainsaw": {"group": "EVTX", "path": "%DFIR_TOOLS%\\chainsaw\\chainsaw.exe",
+                 "args": ["hunt", "{input}", ["-s", "{sigma}"], ["--mapping", "{mapping}"],
+                          ["-r", "{rules}"], "--csv", "--output", "{output}", "--skip-errors"]},
+
+    "Volatility3": {"group": "Memory", "path": "C:\\Python313\\Scripts\\vol.exe",
+                    "args": ["-q", "-f", "{image}", "-r", "json", "-o", "{output_dir}",
+                             ["-s", "{symbols}"], "--offline"]}
+  },
+  "chainsaw": {
+    "sigma_dir": "%DFIR_TOOLS%\\sigma\\rules",
+    "mapping":   "%DFIR_TOOLS%\\chainsaw\\mappings\\sigma-event-logs-all.yml",
+    "rules_dir": "%DFIR_TOOLS%\\chainsaw\\rules"
+  },
+  "volatility": {
+    "symbols_dir": "%DFIR_TOOLS%\\volatility-symbols"
+  }
+}

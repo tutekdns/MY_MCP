@@ -95,6 +95,16 @@ REA = {
     "report": [],
 }
 
+# win-forensics-mcp (runs inside the VM, registered on the host as an HTTP MCP server)
+WINFOR = {
+    "forensics": ["forensics_tools_status", "evidence_register", "evidence_verify", "ez_parse",
+                  "hayabusa_timeline", "chainsaw_hunt", "volatility_run", "list_runs", "csv_query",
+                  "csv_to_timeline"],
+    "hunting": ["forensics_tools_status", "hayabusa_timeline", "chainsaw_hunt", "list_runs",
+                "csv_query", "csv_to_timeline"],
+    "judge": ["list_runs", "csv_query"],
+}
+
 COMMON_WORKER_PROTOCOL = """
 ## 작업 프로토콜 (모든 작업 에이전트 공통)
 
@@ -137,8 +147,10 @@ COMMON_WORKER_PROTOCOL = """
 """
 
 
-def tools(flare_key, rea_key, orch, extra, flarevm, rea, orch_srv):
+def tools(flare_key, rea_key, orch, extra, flarevm, rea, orch_srv, winfor=None):
     out = [f"mcp__{orch_srv}__{t}" for t in orch]
+    if winfor:
+        out += [f"mcp__{winfor}__{t}" for t in WINFOR.get(flare_key, [])]
     out += [f"mcp__{flarevm}__{t}" for t in FLARE.get(flare_key, [])]
     out += [f"mcp__{rea}__{t}" for t in REA.get(rea_key, [])]
     out += extra
@@ -271,6 +283,12 @@ AGENTS = {
         flare="forensics", rea="forensics", orch=ORCH_READ + ORCH_WORKER, extra=["Read", "Write", "Bash", "Glob", "Grep"],
         body="""# Digital Forensics (디지털 포렌식)
 
+도구: **win-forensics MCP(VM 안)** 를 우선 쓴다 — `evidence_register`(작업 전 해시·보관 기록) → `ez_parse`
+(MFTECmd·PECmd·Amcache·ShimCache·EvtxECmd·RECmd·LECmd·JLECmd·SBECmd·SrumECmd·RBCmd) / `hayabusa_timeline` /
+`chainsaw_hunt` / `volatility_run` → `csv_query` 로 필요한 행만 읽기 → `csv_to_timeline` 결과를 그대로
+`add_timeline_events` 에 넣기 → 마지막에 `evidence_verify` 로 증거 무변경 확인. 출력 CSV 경로는 evidence ref 로 쓴다.
+win-forensics 가 없을 때만 `execute_powershell` 로 같은 도구를 직접 실행한다(승인 게이트 대상).
+
 증거 처리 원칙
 * 원본은 읽기 전용. 작업은 사본으로 하고, 사본 생성 전후 해시를 `upsert_entity(kind="disk_image"|"memory_image"|"log_source", attrs={sha256, acquired_by, acquired_at, path})` 에 남긴다 (보관 연속성).
 * 증거 처리 도구 실행(`execute_powershell` 로 EZ Tools · Volatility 3 · Hayabusa/Chainsaw · RegRipper 등)은 승인 게이트 대상이다.
@@ -299,6 +317,8 @@ AGENTS = {
         body="""# Threat Hunter (위협 헌팅 · TI)
 
 헌팅 루프: **가설 → 데이터 소스 → 쿼리/규칙 → 결과 → 가설 수정**. 각 단계를 trace 로 남긴다.
+EVTX 가 있으면 win-forensics 의 `hayabusa_timeline`·`chainsaw_hunt` 로 Sigma 기반 1차 헌팅을 하고, 적중은 `csv_query` 로
+확인한 뒤 `csv_to_timeline` 으로 타임라인에 넣는다. 작성한 Sigma 규칙의 정탐 근거로도 쓴다.
 
 탐지 규칙
 * YARA: 전용 규칙(이 샘플 특유 문자열·구조) + 일반 규칙(기법 조합)을 함께 만든다. 파일로 저장하고
@@ -372,13 +392,17 @@ def main():
     ap.add_argument("--manual", action="store_true",
                     help="orchestrator registered with `claude mcp add dfir-orchestrator ...`")
     ap.add_argument("--model", default="inherit")
+    ap.add_argument("--forensics", default="win-forensics",
+                    help="server name of win-forensics-mcp as registered on the host")
+    ap.add_argument("--no-forensics", action="store_true", help="omit win-forensics-mcp tools")
     a = ap.parse_args()
     if a.orch is None:
         a.orch = "dfir-orchestrator" if a.manual else "plugin_dfir-orchestrator_dfir-orchestrator"
     out_dir = ROOT / "agents"
     out_dir.mkdir(exist_ok=True)
     for name, spec in AGENTS.items():
-        tl = tools(spec["flare"], spec["rea"], spec["orch"], spec["extra"], a.flarevm, a.rea, a.orch)
+        tl = tools(spec["flare"], spec["rea"], spec["orch"], spec["extra"], a.flarevm, a.rea, a.orch,
+                   None if a.no_forensics else a.forensics)
         body = spec["body"].strip() + "\n"
         if name not in ("dfir-judge", "dfir-reporter"):
             body += COMMON_WORKER_PROTOCOL
