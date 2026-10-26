@@ -21,7 +21,7 @@ Design rules
 
 Run (inside the VM):
   python win_forensics_mcp.py                                   # stdio
-  python win_forensics_mcp.py --transport streamable-http --host 192.168.247.128 --port 8091
+  python win_forensics_mcp.py --transport streamable-http --host <VM host-only IP> --port 8091
 Config: tools.json next to this file (or DFIR_FORENSICS_TOOLS).
 """
 from __future__ import annotations

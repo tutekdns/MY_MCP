@@ -43,9 +43,9 @@ Eric Zimmerman 도구, Hayabusa, Chainsaw, Volatility 3 를 감싸고, 결과를
 1. **호스트(인터넷 O):** `fetch_on_host.ps1 -Dest <폴더>` — EZ Tools(.NET 9) + .NET 9 런타임, Hayabusa, Chainsaw,
    Sigma 규칙, Python wheel(mcp·volatility3), Volatility 심볼(약 1GB, `-SkipSymbols` 로 생략 가능)을 받고 `SHA256SUMS.txt` 작성.
 2. **VM 으로 복사** — WinRM(`Copy-Item -ToSession`) 또는 FlareVM MCP `upload_file`.
-3. **VM(관리자):** `install_in_vm.ps1 -Bundle <폴더> -BindIP 192.168.247.128 -HostIP 192.168.247.1 -AutoStart -FakeNetIni <default.ini>`
+3. **VM(관리자):** `install_in_vm.ps1 -Bundle <폴더> -BindIP <VM IP> -HostIP <호스트 IP> -AutoStart -FakeNetIni <default.ini>`
    — 해시 검증 → 도구 설치 → 오프라인 pip → 방화벽(호스트 IP만) → 부팅 시 자동 시작 → FakeNet 예외(445·5985·8091).
-4. **호스트:** `claude mcp add --scope user --transport http win-forensics http://192.168.247.128:8091/mcp`
+4. **호스트:** `claude mcp add --scope user --transport http win-forensics http://<VM IP>:8091/mcp`
 
 `tools.json` 의 Hayabusa·Chainsaw 인자 템플릿은 버전에 따라 다를 수 있으니 `--help` 로 확인한다.
 `["플래그", "{값}"]` 형태는 값이 비면 통째로 빠지는 선택 인자다.

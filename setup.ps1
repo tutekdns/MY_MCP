@@ -18,8 +18,7 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
-     -VmxPath "C:\Users\me\Documents\Virtual Machines\reversing 담당\reversing 담당.vmx" `
-     -VmIP 192.168.247.128 -GuestUser vic -Snapshot
+     -VmxPath '<VMX Path>' -VmIP <VM IP> -GuestUser <VM account> -Snapshot
 
 .NOTES
   The guest password is asked once (Get-Credential) and never written to disk.
@@ -30,9 +29,9 @@
 #>
 param(
   [Parameter(Mandatory = $true)][string]$VmxPath,
-  [string]$VmIP = "192.168.247.128",
+  [Parameter(Mandatory = $true)][string]$VmIP,      # VM host-only address
   [string]$HostIP = "",                      # default: host's address on the VM's subnet (VMnet1)
-  [string]$GuestUser = "vic",
+  [Parameter(Mandatory = $true)][string]$GuestUser, # VM local admin account
   [int]$Port = 8091,
   [string]$GuestRoot = "C:\dfir",
   [string]$EvidenceRoots = "E:\evidence",

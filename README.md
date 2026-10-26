@@ -101,8 +101,8 @@ VMware 네트워크(VM 에 Host-only 어댑터)만 미리 설정해 두면 된�
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
-  -VmxPath "C:\Users\<me>\Documents\Virtual Machines\reversing 담당\reversing 담당.vmx" `
-  -VmIP 192.168.247.128 -GuestUser vic -Snapshot -ApplyPermissions
+  -VmxPath '<VMX Path>' `
+  -VmIP <VM IP> -GuestUser <VM 계정> -Snapshot -ApplyPermissions
 ```
 
 | 단계 | 내용 |
@@ -114,6 +114,14 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
 | 5 | VM 안에서 WinRM 관리자 세션으로 설치 — 포렌식 도구·방화벽(호스트 IP만)·FakeNet 예외(445·5985·8091)·자동 시작 |
 | 6 | 호스트: 플러그인을 `~/.claude/skills/dfir-orchestrator` 에 설치, Python 의존성, `win-forensics` MCP 등록, 에이전트 재생성, (`-ApplyPermissions`) 권한 병합 |
 | 7 | VM 엔드포인트 응답 확인, `claude mcp list` |
+
+| 자리표시 | 넣을 값 |
+|---|---|
+| `<VMX Path>` | 분석 VM 의 `.vmx` 파일 전체 경로 (작은따옴표로 감싸기 — `$` 가 들어간 경로도 안전) |
+| `<VM IP>` | VM 의 Host-only 어댑터 IP (VM 에서 `ipconfig`) |
+| `<VM 계정>` | VM 의 로컬 관리자 계정 이름 (비밀번호는 실행 중에 입력) |
+
+호스트 IP(VMnet1)는 `<VM IP>` 와 같은 대역에서 자동으로 찾는다. 다르면 `-HostIP <호스트 IP>` 로 지정한다.
 
 자세한 포렌식 MCP 설명은 `vm-mcp/win-forensics-mcp/README.md`.
 

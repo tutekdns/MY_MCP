@@ -6,13 +6,13 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File C:\dfir\bundle\install_in_vm.ps1 -Bundle C:\dfir\bundle `
-      -BindIP 192.168.247.128 -HostIP 192.168.247.1 -Port 8091 -AutoStart
+      -BindIP <VM IP> -HostIP <host IP> -Port 8091 -AutoStart
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Bundle,
   [string]$Root = "C:\dfir",
-  [string]$BindIP = "192.168.247.128",   # VM host-only address
-  [string]$HostIP = "192.168.247.1",     # host's VMnet1 address — the only allowed client
+  [Parameter(Mandatory = $true)][string]$BindIP,   # VM host-only address
+  [Parameter(Mandatory = $true)][string]$HostIP,   # host's address on that network — the only allowed client
   [int]$Port = 8091,
   [string]$EvidenceRoots = "E:\evidence",
   [switch]$AutoStart,                     # scheduled task at boot + start now
