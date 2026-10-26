@@ -11,13 +11,15 @@
 param(
   [Parameter(Mandatory = $true)][string]$Bundle,
   [string]$Root = "C:\dfir",
-  [Parameter(Mandatory = $true)][string]$BindIP,   # VM host-only address
-  [Parameter(Mandatory = $true)][string]$HostIP,   # host's address on that network — the only allowed client
+  [string]$BindIP = "",                    # VM host-only address (standalone mode)
+  [string]$HostIP = "",                    # host's address on that network — the only allowed client
   [int]$Port = 8091,
   [string]$EvidenceRoots = "E:\evidence",
   [switch]$AutoStart,                     # scheduled task at boot + start now
-  [string]$FakeNetIni = ""                 # e.g. C:\Tools\fakenet\fakenet3.5\configs\default.ini
+  [string]$FakeNetIni = "",                # e.g. C:\Tools\fakenet\fakenet3.5\configs\default.ini
+  [switch]$Hub                              # served through the MCP hub: skip own firewall/task/FakeNet
 )
+if (-not $Hub -and (-not $BindIP -or -not $HostIP)) { throw "-BindIP and -HostIP are required unless -Hub is used" }
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $tools = Join-Path $Root "tools"; $srv = Join-Path $Root "win-forensics-mcp"; $out = Join-Path $Root "out"
@@ -82,6 +84,11 @@ if ($vol) {
 [Environment]::SetEnvironmentVariable("DFIR_EVIDENCE_ROOTS", $EvidenceRoots, "Machine")
 $env:DFIR_TOOLS = $tools; $env:DFIR_FORENSICS_OUT = $out; $env:DFIR_EVIDENCE_ROOTS = $EvidenceRoots
 
+if ($Hub) {
+  Write-Host "[5] hub mode: win-forensics-mcp runs under the MCP hub (no own listener, firewall or task)"
+  Write-Host "done."
+  return
+}
 Write-Host "[5] firewall: allow TCP $Port on $BindIP from $HostIP only"
 Get-NetFirewallRule -DisplayName "win-forensics-mcp" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName "win-forensics-mcp" -Direction Inbound -Protocol TCP -LocalPort $Port `

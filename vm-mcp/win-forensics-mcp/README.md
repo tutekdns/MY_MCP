@@ -38,7 +38,7 @@ Eric Zimmerman 도구, Hayabusa, Chainsaw, Volatility 3 를 감싸고, 결과를
 
 ## 설치
 
-보통은 저장소 루트의 `setup.ps1` 하나로 끝난다(호스트에서 실행 → VM 설치까지). 수동으로 할 때:
+보통은 저장소 루트의 `install.ps1` 하나로 끝난다(FLARE-VM·REA 등과 함께 VM 안에 설치되고 MCP 허브로 연결됨). 이미 있는 분석 VM 에 이 서버만 따로 붙일 때:
 
 1. **호스트(인터넷 O):** `fetch_on_host.ps1 -Dest <폴더>` — EZ Tools(.NET 9) + .NET 9 런타임, Hayabusa, Chainsaw,
    Sigma 규칙, Python wheel(mcp·volatility3), Volatility 심볼(약 1GB, `-SkipSymbols` 로 생략 가능)을 받고 `SHA256SUMS.txt` 작성.

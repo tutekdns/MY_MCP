@@ -81,6 +81,7 @@ dfir-orchestrator/
 │   dfir-threat-hunter · dfir-judge · dfir-reporter
 ├─ skills/
 │   ├─ dfir-orchestration/SKILL.md   # Planner 플레이북 (메인 세션)
+│   ├─ dfir-install/SKILL.md         # 대화형 설치 — 값을 물어보고 install.ps1 실행 안내
 │   └─ dfir-report/
 │       ├─ SKILL.md                  # 보고서 절차
 │       ├─ scripts/bundle_to_spec.py # 케이스 번들 → 보고서 초안 spec (데이터 자동 채움 + [TODO])
@@ -89,68 +90,106 @@ dfir-orchestrator/
 │       ├─ examples/sample_report.json
 │       └─ fonts/                    # 나눔고딕·나눔고딕코딩 (OFL) — Windows 에선 맑은 고딕 자동 사용
 ├─ settings/settings.example.json    # 실행 계열 도구 'ask' 승인 게이트
-├─ setup.ps1                         # 원샷 설치 (호스트 + VM)
+├─ install.ps1                       # 원샷 설치 — 호스트 + VM (FLARE-VM → REA → 포렌식·IDA·x64dbg MCP → 허브)
+├─ vm/                               # VM 안에서 실행되는 설치 단계 (WinRM 부트스트랩, FLARE-VM, 도구·MCP, 네트워크 확정)
 ├─ vm-mcp/win-forensics-mcp/         # VM 안에서 도는 Windows 포렌식 MCP (EZ Tools·Hayabusa·Chainsaw·Volatility 3)
 └─ scripts/gen_agents.py             # 서버 이름에 맞춰 에이전트 tools 목록 재생성
 ```
 
 ## 설치
 
-**원샷 설치 (권장)** — 호스트에서 한 번 실행하면 호스트와 지정한 VM 설정이 모두 끝난다.
-VMware 네트워크(VM 에 Host-only 어댑터)만 미리 설정해 두면 된다. 호스트 TrustedHosts 에 VM IP 를 넣어야 하는 첫 실행은 **관리자 PowerShell** 에서 실행한다.
+깨끗한 호스트와 깨끗한 Windows VM 에서 시작한다고 가정한다. **사용자가 미리 해 둘 준비**를 마친 뒤,
+**설치 명령 하나**(또는 Claude 에게 요청)로 아래가 모두 끝난다.
+
+* **호스트** — FLARE-VM server MCP, 오케스트레이터 플러그인, Claude Desktop(·Claude Code) MCP 등록
+* **VM** — FLARE-VM → REA → 포렌식 도구 + 포렌식 MCP → IDA Pro MCP → x64dbg MCP → MCP 허브,
+  끝나면 Host-only 로 격리하고 스냅샷
+
+### 설치 전 준비 (사용자가 직접)
+
+| # | 준비 항목 | 필수 | 설명 |
+|---|---|---|---|
+| 1 | 호스트에 **VMware Workstation** 설치 | 필수 | `vmrun` 이 함께 설치된다 (VM 제어·스냅샷에 사용) |
+| 2 | **Windows 10/11 VM** 생성 + **VMware Tools** 설치 | 필수 | 디스크 60GB 이상, 메모리 4GB 이상 권장. VM 계정 이름에 공백·특수문자 없이 |
+| 3 | VM 에서 **Windows Defender 끄기** — 실시간 보호 **+ 변조 보호(Tamper Protection)** | 필수 | FLARE-VM 요구사항. 변조 보호는 Microsoft 가 스크립트로 끌 수 없게 막아 두어 직접 꺼야 한다. 설정 › 개인 정보 및 보안 › Windows 보안 › 바이러스 및 위협 방지 › 설정 관리 (가능하면 그룹 정책으로도 끄기) |
+| 4 | VM 에서 **Windows Update 끄기** | 권장 | FLARE-VM 설치가 끝날 때까지 |
+| 5 | VM 에 **IDA Pro 설치** | 선택 | 설치되어 있으면 IDA Pro MCP 를 설치하고 REA 의 분석 엔진으로 쓴다. **미설치면 IDA Pro MCP 설치를 건너뛴다** (REA 의 네이티브 바이너리 분석은 제한됨) |
+| 6 | VMware 에 **Host-only 네트워크(VMnet1)** 존재 확인 | 필수 | 가상 네트워크 편집기. VM 네트워크 종류는 바꿀 필요 없다 — 설치 중엔 스크립트가 NAT 로 바꾸고 끝나면 Host-only 로 전환 |
+| 7 | 호스트 **관리자 PowerShell** | 필수 | Python · Git · Node.js 가 없으면 winget 으로 자동 설치 |
+| 8 | **FLARE-VM server MCP** 저장소 주소 | 선택 | 호스트에 설치할 FLARE-VM MCP 의 git 주소. 없으면 그 단계만 건너뛴다 |
+
+### 설치 방법 1 — Claude 에게 요청 (값을 물어보며 진행)
+
+Claude 에게 아래처럼 요청하면, 준비 항목을 하나씩 확인하고 필요한 값(VMX 경로, VM 계정, IDA Pro 경로 등)을 물어본 뒤
+완성된 명령을 보여주고 실행까지 안내한다. VM 비밀번호는 채팅으로 묻지 않고 스크립트 창에서만 입력한다.
+
+```text
+https://github.com/tutekdns/MY_MCP 의 skills/dfir-install/SKILL.md 절차대로 DFIR 분석 환경을 설치해줘.
+필요한 값은 나한테 물어봐.
+```
+
+플러그인이 이미 설치되어 있으면 `/dfir-install` 로 같은 절차를 시작할 수 있다.
+
+### 설치 방법 2 — PowerShell 직접 실행
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
-  -VmxPath '<VMX Path>' `
-  -VmIP <VM IP> -GuestUser <VM 계정> -Snapshot -ApplyPermissions
+git clone https://github.com/tutekdns/MY_MCP.git
+cd MY_MCP
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX Path>' -GuestUser '<VM 계정>'
 ```
+
+| 자리표시 / 옵션 | 넣을 값 |
+|---|---|
+| `<VMX Path>` | 분석 VM 의 `.vmx` 파일 전체 경로 (작은따옴표로 감싸기 — `$` 가 들어간 경로도 안전) |
+| `<VM 계정>` | VM 의 로컬 관리자 계정 이름 (비밀번호는 실행 중 창에서 입력, 저장 안 함) |
+| `-IdaDir '<IDA 경로>'` | VM 안 IDA 설치 폴더. 생략하면 자동 탐색, 없으면 IDA Pro MCP 건너뜀 |
+| `-FlareVmMcpRepo '<git 주소>'` | 호스트에 설치할 FLARE-VM server MCP 저장소 |
+| `-EvidenceRoots '<경로>'` | 포렌식 MCP 가 읽을 VM 안 증거 폴더 (기본 `E:\evidence`) |
+| `-SkipSymbols` | Volatility 심볼 팩(약 1GB) 생략 — 메모리 분석을 안 할 때 |
+| `-SkipX64dbg` | x64dbg MCP 생략 |
+| `-SkipHost` | VM 쪽만 설치 |
+| `-NoSnapshot` | 설치 전·후 스냅샷 생략 |
+
+### 설치 과정 (자동)
 
 | 단계 | 내용 |
 |---|---|
-| 1 | 사전 확인: Claude Code, Python, 호스트 전용망 주소, VM 계정(비밀번호는 저장 안 함), **WinRM 연결 · 호스트 TrustedHosts 에 VM IP 추가 · 원격 세션 관리자 권한 확인** |
-| 2 | `-Snapshot` 시 변경 전 VM 스냅샷 (vmrun 은 이 용도로만 사용) |
-| 3 | 오프라인 번들 다운로드 (`vm-mcp/win-forensics-mcp/fetch_on_host.ps1`) |
-| 4 | VM 으로 복사 — **WinRM 만 사용** (연결 불가 시 원인과 함께 중단, 다른 방법으로 우회하지 않음) |
-| 5 | VM 안에서 WinRM 관리자 세션으로 설치 — 포렌식 도구·방화벽(호스트 IP만)·FakeNet 예외(445·5985·8091)·자동 시작 |
-| 6 | 호스트: 플러그인을 `~/.claude/skills/dfir-orchestrator` 에 설치, Python 의존성, `win-forensics` MCP 등록, 에이전트 재생성, (`-ApplyPermissions`) 권한 병합 |
-| 7 | VM 엔드포인트 응답 확인, `claude mcp list` |
+| 1 | 사전 확인 — 관리자 권한, vmrun, VMware Tools 동작, 호스트 Python·Git·Node.js |
+| 2 | 스냅샷 `dfir-before-install`, VM 네트워크를 NAT 로 (설치 중 인터넷 필요) |
+| 3 | VMware Tools 로 VM 안에서 **WinRM 활성화** — 필요하면 VM 화면에 관리자 승인(UAC) 창 1회 |
+| 4 | 설치 스크립트를 VM 으로 복사 (이후 모든 작업은 WinRM 관리자 세션) |
+| 5 | **FLARE-VM 무인 설치** — 공식 설치 스크립트, 재부팅 자동 이어서, 보통 수 시간. 이미 설치돼 있으면 건너뜀 |
+| 6 | **Node 22**(REA 전용, FLARE-VM 의 Node 23 과 별도) → **REA** → **포렌식 도구 + 포렌식 MCP** → **IDA Pro MCP**(IDA 있을 때) → **x64dbg MCP** → **MCP 허브**(포트 8090 하나) |
+| 7 | VM 네트워크를 **Host-only 로 전환**, 방화벽을 호스트 IP 만 허용, FakeNet 예외(445·5985·8090), 허브 시작 |
+| 8 | 스냅샷 `dfir-ready` |
+| 9 | 호스트: FLARE-VM server MCP 설치, Claude Desktop 설정에 MCP 등록(기존 설정 백업), 오케스트레이터 플러그인, 에이전트 도구 목록 재생성 |
+| 10 | MCP 허브 응답 확인 |
 
-| 자리표시 | 넣을 값 |
-|---|---|
-| `<VMX Path>` | 분석 VM 의 `.vmx` 파일 전체 경로 (작은따옴표로 감싸기 — `$` 가 들어간 경로도 안전) |
-| `<VM IP>` | VM 의 Host-only 어댑터 IP (VM 에서 `ipconfig`) |
-| `<VM 계정>` | VM 의 로컬 관리자 계정 이름 (비밀번호는 실행 중에 입력) |
+다시 실행해도 안전하다 — 끝난 단계(FLARE-VM, Node 22, 도구)는 감지해서 건너뛴다.
+VM 쪽 결과는 VM 안 `C:\dfir\install_summary.json`, 로그는 `C:\dfir\*.log` 에 남는다.
 
-호스트 IP(VMnet1)는 `<VM IP>` 와 같은 대역에서 자동으로 찾는다. 다르면 `-HostIP <호스트 IP>` 로 지정한다.
+**등록되는 MCP** (Claude Desktop 재시작 후): `dfir-orchestrator`, `vm-rea`, `vm-win-forensics`, `vm-ida`(IDA 있을 때),
+`vm-x64dbg`, FLARE-VM server MCP(저장소를 준 경우). VM 의 MCP 들은 허브 하나(`http://<VM IP>:8090/servers/<이름>/sse`)를 통해 연결된다.
 
-자세한 포렌식 MCP 설명은 `vm-mcp/win-forensics-mcp/README.md`.
+### 알아 둘 점
 
-### 수동 설치
+* 실제 깨끗한 VM 에서 처음부터 끝까지 돌려 본 검증은 아직 없다. 스크립트 문법 검사, 핵심 로직(VMX 수정, 설정 병합,
+  FakeNet 예외) 단위 테스트, 포렌식 MCP 기능 테스트까지 했다. 첫 설치에서 문제가 나면 출력과 위 로그를 보고 고친다.
+* REA 는 Node 22.19 이상이 필요하고(23·25 미지원), Windows 에서는 일부 기능(Hopper, Linux 전용 분석기)이 동작하지 않는다.
+  설치 후 `C:\dfir\rea_doctor.json` 으로 사용 가능 기능을 확인한다.
+* MCP 허브는 VM 분석 계정이 로그인해 있을 때 실행된다(x64dbg 화면이 필요해서). 설치 중 자동 로그인을 설정한다.
+* 수동 설치·기존 VM 에 붙이는 방법은 `vm-mcp/win-forensics-mcp/README.md` 와 아래 "플러그인만 설치" 참고.
 
-전제: Claude Code 에 FlareVM MCP 와 REA 가 이미 등록되어 있어야 한다 (`claude mcp list`).
-Python 3.10+ 와 `pip install -r server/requirements.txt`.
+### 플러그인만 설치 (분석 환경이 이미 있을 때)
 
-**A. 플러그인으로 (권장)**
 ```bash
-# 한 세션만 시험
-claude --plugin-dir /path/to/dfir-orchestrator
+claude --plugin-dir /path/to/MY_MCP                 # 한 세션만 시험
+claude plugin validate /path/to/MY_MCP
 # 계속 쓰기: ~/.claude/skills/ 아래에 두면 다음 세션부터 dfir-orchestrator@skills-dir 로 로드됨
-claude plugin validate /path/to/dfir-orchestrator
+python scripts/gen_agents.py --flarevm <이름> --rea <이름> --forensics <이름>   # MCP 서버 이름이 다를 때
 ```
-
-**B. 수동 등록**
-```bash
-claude mcp add dfir-orchestrator -- python /path/to/dfir-orchestrator/server/orchestrator_mcp.py
-python scripts/gen_agents.py --manual          # 오케스트레이터 도구 이름을 수동 등록용으로
-cp agents/*.md ~/.claude/agents/
-cp -r skills/dfir-orchestration skills/dfir-report ~/.claude/skills/
-```
-
-**공통**
-* FlareVM / REA 서버 이름이 `flarevm-mcp` / `rea` 가 아니면: `python scripts/gen_agents.py --flarevm <이름> --rea <이름>`.
-* `settings/settings.example.json` 을 `.claude/settings.json` 에 병합 — 샘플 실행·PowerShell·Frida·디버거는
-  서브에이전트가 호출해도 사람에게 승인을 묻는다.
-* 케이스 DB 위치: 기본 `./.dfir/orchestrator.db` (작업 폴더 기준). 바꾸려면 `DFIR_ORCH_DB` 환경 변수.
+`settings/settings.example.json` 을 `.claude/settings.json` 에 병합하면 샘플 실행·PowerShell·Frida·디버거 같은 도구는
+서브에이전트가 호출해도 사람에게 승인을 묻는다. 케이스 DB 위치는 `DFIR_ORCH_DB` 환경 변수(기본 `./.dfir/orchestrator.db`).
 
 ## 사용
 
