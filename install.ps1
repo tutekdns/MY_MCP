@@ -220,12 +220,22 @@ Ok "copied to $GuestSetup"
 
 # ================================================================== 5. FLARE-VM
 Step 5 "FLARE-VM"
-$installed = Invoke-Command -Session $s {
-  (Test-Path 'C:\ProgramData\_VM\vm.common') -or [bool](choco list --limit-output 2>$null | Where-Object { $_ -match '^installer\.vm\|' })
+# done    = installer.vm (FLARE-VM's last package) present and Chocolatey idle
+# running = our install task / FLARE-VM log exists but not done → a previous run timed out: wait, do not start again
+$fv = Invoke-Command -Session $s {
+  $inst = [bool](choco list --limit-output 2>$null | Where-Object { $_ -match '^installer\.vm\|' })
+  $busy = [bool](Get-Process choco, chocolatey -ErrorAction SilentlyContinue)
+  $task = [bool](Get-ScheduledTask -TaskName "dfir-flarevm-install" -ErrorAction SilentlyContinue)
+  $st = Get-Content 'C:\dfir\flarevm\status.txt' -ErrorAction SilentlyContinue | Select-Object -First 1
+  [pscustomobject]@{ done = ($inst -and -not $busy -and -not $task) -or ($inst -and $st -notlike 'STARTED*');
+                     running = ($st -notlike 'ERROR*') -and ($task -or $busy -or ($st -like 'STARTED*') -or (Test-Path 'C:\ProgramData\_VM\log.txt')) }
 }
+$installed = $fv.done
 if ($installed) { Ok "already installed — skipping" }
 elseif ($SkipFlareVm) { Warn "not installed and -SkipFlareVm given — later steps may fail" }
 else {
+  if ($fv.running) { Info "FLARE-VM install already in progress (earlier run) — waiting for it, not starting again" }
+  else {
   Write-GuestSecret $s "C:\dfir\flarevm\pw.dat"
   Invoke-Command -Session $s -ScriptBlock {
     param($setup, $cfg, $user, $pw)
@@ -235,6 +245,7 @@ else {
     Register-ScheduledTask -TaskName "dfir-flarevm-install" -Action $act -User $user -Password $pw -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask -TaskName "dfir-flarevm-install"
   } -ArgumentList $GuestSetup, $FlareVmConfig, $GuestUser, $script:GuestPw
+  }
   Info "FLARE-VM is installing (usually several hours, the VM reboots several times)…"
   Remove-PSSession $s -ErrorAction SilentlyContinue
   $t0 = Get-Date; $done = $false; $lastLine = ""
@@ -257,7 +268,8 @@ else {
     if ($st.last -and $st.last -ne $lastLine) { Info ("{0:hh\:mm} {1}" -f ((Get-Date) - $t0), $st.last); $lastLine = $st.last }
     if ($st.installer -and -not $st.busy -and $st.idleMin -ge 10) { $done = $true; break }
   }
-  if (-not $done) { throw "FLARE-VM did not finish within $FlareTimeoutHours h — check C:\ProgramData\_VM\log.txt in the VM, then re-run (finished steps are skipped)" }
+  if (-not $done) { throw "FLARE-VM did not finish within $FlareTimeoutHours h of waiting. The install keeps running inside the VM — check C:\ProgramData\_VM\log.txt there, then re-run the same command: it resumes waiting (it does not start FLARE-VM again). Use -FlareTimeoutHours to wait longer." }
+  $installed = $true
   $s = New-GuestSession $vmIp
   $failed = Invoke-Command -Session $s {
     Unregister-ScheduledTask -TaskName "dfir-flarevm-install" -Confirm:$false -ErrorAction SilentlyContinue

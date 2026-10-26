@@ -144,6 +144,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX Path>' -Gu
 | `-IdaDir '<IDA 경로>'` | VM 안 IDA 설치 폴더. 생략하면 자동 탐색, 없으면 IDA Pro MCP 건너뜀 |
 | `-FlareVmMcpRepo '<git 주소>'` | FLARE-VM MCP 저장소 (기본 `https://github.com/zixuantemp/flarevm-mcp`) |
 | `-SkipFlareVmMcp` | FLARE-VM MCP 설치 생략 |
+| `-FlareTimeoutHours <시간>` | FLARE-VM 설치를 기다리는 최대 시간 (기본 8). 넘으면 스크립트만 멈추고 VM 안 설치는 계속된다 — 같은 명령을 다시 실행하면 이어서 기다린다 |
 | `-EvidenceRoots '<경로>'` | 포렌식 MCP 가 읽을 VM 안 증거 폴더 (기본 `E:\evidence`) |
 | `-SkipSymbols` | Volatility 심볼 팩(약 1GB) 생략 — 메모리 분석을 안 할 때 |
 | `-SkipX64dbg` | x64dbg MCP 생략 |
