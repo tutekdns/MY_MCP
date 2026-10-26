@@ -1,6 +1,6 @@
 {
   "name": "dfir-orchestrator",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "ARTEX-style multi-agent DFIR orchestration for Claude Code: Planner + triage / malware static / malware dynamic / digital forensics / threat hunting workers over a shared case graph, an independent Judge that verifies every finding, and a Reporter that renders house-style Korean PDF reports. Works with FlareVM MCP and REA.",
   "author": {
     "name": "Taehun Kang",

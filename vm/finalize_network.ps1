@@ -11,7 +11,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-# WinRM + SMB are used by FLARE-VM MCP on the host (WSL traffic leaves through the host's VMnet IP)
+# WinRM + SMB are used by FLARE-VM MCP on the host (from its VMnet address)
 foreach ($r in @(@{ n = "dfir-winrm"; p = 5985 }, @{ n = "dfir-smb"; p = 445 }, @{ n = "dfir-mcp-hub"; p = $HubPort })) {
   Get-NetFirewallRule -DisplayName $r.n -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   New-NetFirewallRule -DisplayName $r.n -Direction Inbound -Protocol TCP -LocalPort $r.p `

@@ -6,8 +6,6 @@
     * VMware Workstation on the host, a Windows 10/11 VM with VMware Tools, VM network = NAT
     * In the VM: Windows Defender + Tamper Protection OFF (FLARE-VM requirement)
     * In the VM: IDA Pro installed (optional — without it the IDA Pro MCP step is skipped)
-    * On the host: WSL with the Kali distro installed and launched once (user created) —
-      FLARE-VM MCP is a Linux server (WinRM + smbclient) and runs there
 
   What it does
      1  prerequisites (admin, vmrun, VMware Tools running, NAT, Python/Git/Node on the host)
@@ -18,7 +16,7 @@
      6  Node 22 · REA · forensic tools + win-forensics MCP · IDA Pro MCP · x64dbg MCP · MCP hub
      7  switch the VM to Host-only, lock firewall to the host, FakeNet exceptions, start the hub
      8  snapshot "dfir-ready"
-     9  host: FLARE-VM MCP (zixuantemp/flarevm-mcp) inside WSL Kali, Claude Desktop / Claude
+     9  host: FLARE-VM MCP (zixuantemp/flarevm-mcp) natively on Windows, Claude Desktop / Claude
         Code registration, orchestrator plugin, agent tool lists
     10  verify
 
@@ -38,7 +36,6 @@ param(
   [Parameter(Mandatory = $true)][string]$GuestUser,
   [string]$IdaDir = "",                    # IDA install folder inside the VM (auto-detected)
   [string]$FlareVmMcpRepo = "https://github.com/zixuantemp/flarevm-mcp",
-  [string]$WslDistro = "kali-linux",       # WSL distro that runs FLARE-VM MCP
   [string]$FlareVmConfig = "",             # optional FLARE-VM config.xml (path in VM or URL)
   [string]$EvidenceRoots = "E:\evidence",
   [int]$HubPort = 8090,
@@ -48,7 +45,7 @@ param(
   [switch]$SkipSymbols,
   [switch]$SkipX64dbg,
   [switch]$SkipHost,
-  [switch]$SkipFlareVmMcp,                 # do not install FLARE-VM MCP in WSL
+  [switch]$SkipFlareVmMcp,                 # do not install FLARE-VM MCP on the host
   [switch]$NoSnapshot,
   [switch]$KeepNat                         # leave the VM on NAT (not recommended)
 )
@@ -169,14 +166,6 @@ foreach ($t in @(@{ c = 'python'; id = 'Python.Python.3.12' }, @{ c = 'git'; id 
     if (-not (Get-Command $t.c -ErrorAction SilentlyContinue)) { throw "$($t.c) is required on the host — install it and re-run" }
   }
   Ok "$($t.c): $((Get-Command $t.c).Source)"
-}
-if (-not $SkipHost -and -not $SkipFlareVmMcp) {
-  $distros = (& wsl.exe -l -q 2>$null) -replace "`0", '' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
-  if ($distros -notcontains $WslDistro) {
-    throw ("WSL distro '$WslDistro' is not installed. Run:  wsl --install -d $WslDistro  — finish the first launch " +
-           "(create the Linux user), then re-run this script. (Or pass -SkipFlareVmMcp.)")
-  }
-  Ok "WSL: $WslDistro"
 }
 $nic = Get-VmxValue "ethernet0.connectionType"
 $script:Cred = Get-Credential -UserName $GuestUser -Message "VM account '$GuestUser' (used for this run only)"
@@ -340,22 +329,40 @@ if (-not $SkipHost) {
 
   $flareName = "flarevm-mcp"
   if (-not $SkipFlareVmMcp) {
-    Info "FLARE-VM MCP → WSL $WslDistro"
-    & wsl.exe -d $WslDistro -u root -- bash -c "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq python3-venv python3-pip git smbclient >/dev/null"
-    if ($LASTEXITCODE -ne 0) { throw "apt-get in WSL failed (does $WslDistro have internet?)" }
-    $toWsl = { param($p) (& wsl.exe -d $WslDistro -- wslpath -a ($p -replace '\\', '/')).Trim() }
-    $sh = & $toWsl (Join-Path $Repo "host\flarevm_mcp_setup.sh")
-    $vmrunWsl = & $toWsl $VmrunPath
-    $profWsl = & $toWsl $env:USERPROFILE
-    $prevEnc = $OutputEncoding; $OutputEncoding = New-Object Text.UTF8Encoding($false)   # PS 5.1 pipes ASCII by default
-    $out = $script:GuestPw | & wsl.exe -d $WslDistro -- bash $sh $FlareVmMcpRepo $vmIp $GuestUser $VmxPath $vmrunWsl $hostIp $profWsl
+    # zixuantemp/flarevm-mcp is pure Python (mcp, pywinrm, keyring, requests). Its only Linux piece is the
+    # smbclient binary for transfers > 8 KB; host\smbclient_shim provides those two commands (put/get)
+    # with the Windows SMB client. Password → Windows Credential Manager (keyring), not a file.
+    $fmRoot = Join-Path $env:USERPROFILE ".flarevm-mcp"; $fmVenv = Join-Path $fmRoot "venv"
+    $fmSrc = Join-Path $env:USERPROFILE "flarevm-mcp"
+    New-Item -ItemType Directory -Force -Path $fmRoot | Out-Null
+    if (Test-Path (Join-Path $fmSrc ".git")) { git -C $fmSrc pull --ff-only --quiet } else { git clone --quiet $FlareVmMcpRepo $fmSrc }
+    if ($LASTEXITCODE -ne 0) { throw "git clone/pull of $FlareVmMcpRepo failed" }
+    if (-not (Test-Path (Join-Path $fmVenv "Scripts\python.exe"))) { & $py -m venv $fmVenv }
+    $fmPy = Join-Path $fmVenv "Scripts\python.exe"
+    & $fmPy -m pip install --quiet --upgrade pip
+    & $fmPy -m pip install --quiet -e $fmSrc (Join-Path $Repo "host\smbclient_shim")
+    if ($LASTEXITCODE -ne 0) { throw "pip install of flarevm-mcp failed" }
+    $prevEnc = $OutputEncoding; $OutputEncoding = New-Object Text.UTF8Encoding($false)
+    $script:GuestPw | & $fmPy -c "import sys,keyring; keyring.set_password('flarevm', sys.argv[1], sys.stdin.readline().rstrip('\r\n'))" $GuestUser
     $OutputEncoding = $prevEnc
-    if ($LASTEXITCODE -ne 0) { throw "FLARE-VM MCP setup in WSL failed:`n$($out -join "`n")" }
-    $cmdLine = ($out | Where-Object { $_ -like 'COMMAND=*' } | Select-Object -Last 1) -replace '^COMMAND=', ''
-    if (-not $cmdLine) { throw "FLARE-VM MCP setup did not report its command" }
-    $desktop[$flareName] = @{ command = "wsl.exe"; args = @("-d", $WslDistro, "--", $cmdLine) }
-    Ok "FLARE-VM MCP installed in WSL ($cmdLine); config ~/flarevm-mcp/.env (chmod 600)"
-    Info "upload folder (host → VM): $env:USERPROFILE\Desktop\flarevm_upload   download: $env:USERPROFILE\Desktop\flarevm_analysis"
+    if ($LASTEXITCODE -ne 0) { throw "could not store the VM password in Windows Credential Manager" }
+    $envLines = @(
+      "# written by MY_MCP install.ps1 — password is in Windows Credential Manager (keyring service 'flarevm')",
+      "FLAREVM_HOST=$vmIp", "FLAREVM_USER=$GuestUser",
+      "FLAREVM_SMB_SHARE=KaliShare", "FLAREVM_SMB_LOCAL_PATH=C:\Share",
+      "KALI_IP=$hostIp", "FLAREVM_VM_ID=$VmxPath", "FLAREVM_CLEAN_SNAPSHOT=clean")
+    [IO.File]::WriteAllLines((Join-Path $fmSrc ".env"), [string[]]$envLines, (New-Object Text.UTF8Encoding($false)))
+    New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE "Desktop\analysis") | Out-Null
+    # vmrun.exe must be on PATH for the server's built-in VMware snapshot support
+    $fmPath = (Join-Path $fmVenv "Scripts") + ";" + (Split-Path $VmrunPath) + ";" + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $env:PATH_BAK = $env:Path; $env:Path = $fmPath
+    $chk = & $fmPy -c "from flarevm_mcp import config, integrity; config.require_host(); assert config.get_password(); print(config.winrm_endpoint(), integrity._hypervisor())" 2>&1
+    $env:Path = $env:PATH_BAK
+    if ($LASTEXITCODE -ne 0) { throw "FLARE-VM MCP self-check failed: $chk" }
+    $fmExe = Join-Path $fmVenv "Scripts\flarevm-mcp.exe"
+    $desktop[$flareName] = @{ command = $fmExe; args = @(); env = @{ PATH = $fmPath } }
+    Ok "FLARE-VM MCP → $fmSrc  (self-check: $($chk | Select-Object -Last 1))"
+    Info "VM 으로 올릴 파일: 바탕화면/다운로드 폴더 · VM 에서 받은 파일: 바탕화면\analysis"
   } else { Warn "-SkipFlareVmMcp — FLARE-VM MCP not installed" }
 
   Merge-McpServers (Join-Path $env:APPDATA "Claude\claude_desktop_config.json") $desktop
@@ -367,7 +374,7 @@ if (-not $SkipHost) {
     }
     if ($desktop.Contains($flareName)) {
       & claude mcp remove --scope user $flareName 2>$null | Out-Null
-      & claude mcp add --scope user $flareName -- wsl.exe -d $WslDistro -- $desktop[$flareName].args[-1] | Out-Null
+      & claude mcp add --scope user -e "PATH=$fmPath" $flareName -- $fmExe | Out-Null
     }
     Ok "Claude Code: registered $(@($hubServers | ForEach-Object { "vm-$_" }) -join ', ')$(if ($desktop.Contains($flareName)) { ", $flareName" })"
   }

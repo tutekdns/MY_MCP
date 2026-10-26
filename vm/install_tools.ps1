@@ -124,7 +124,7 @@ if ($IdaDir) {
 }
 
 # ------------------------------------------------------------------ SMB share for FLARE-VM MCP
-# FLARE-VM MCP (on the host, WSL) moves files > 8 KB through \\<VM>\KaliShare  →  C:\Share
+# FLARE-VM MCP (on the host) moves files > 8 KB through \\<VM>\KaliShare  →  C:\Share
 Step "smb_share" {
   New-Item -ItemType Directory -Force -Path "C:\Share" | Out-Null
   if (-not (Get-SmbShare -Name "KaliShare" -ErrorAction SilentlyContinue)) {
