@@ -21,6 +21,7 @@ description: Guided installation of the DFIR analysis environment — asks the u
 | 5 | VM 에 **IDA Pro 설치** (선택) | 진행 가능 — IDA Pro MCP 설치는 건너뛰고, REA 의 네이티브 바이너리 분석이 제한된다고 알린다 |
 | 6 | VMware 에 Host-only 네트워크(VMnet1)가 있음 | 가상 네트워크 편집기에서 확인 |
 | 7 | 디스크 여유 (VM 60GB+, 호스트 번들 약 2GB) | 경고 |
+| 8 | 호스트에 **WSL + Kali** 설치 후 한 번 실행(리눅스 사용자 생성) | FLARE-VM MCP 에 필수. `wsl --install -d kali-linux` → 첫 실행에서 사용자 만들기. 원치 않으면 `-SkipFlareVmMcp` |
 
 VM 네트워크는 설치 중 NAT 여야 하지만, 스크립트가 자동으로 NAT 로 바꾸고 끝나면 Host-only 로 되돌린다 — 사용자가 바꿀 필요 없다고 알린다.
 
@@ -33,7 +34,7 @@ VM 네트워크는 설치 중 NAT 여야 하지만, 스크립트가 자동으로
 | VMX 경로 | 필수 | VM 의 `.vmx` 전체 경로 |
 | VM 계정 | 필수 | VM 로컬 관리자 계정 이름. **비밀번호는 묻지 않는다** — 스크립트 실행 중 창에서 사용자가 직접 입력 |
 | IDA Pro 경로 | 선택 | VM 안의 IDA 설치 폴더. 비우면 자동 탐색, 미설치면 IDA Pro MCP 건너뜀 |
-| FLARE-VM server MCP 저장소 | 선택 | 호스트에 설치할 FLARE-VM MCP 의 git 주소. 없으면 해당 단계 건너뜀 |
+| FLARE-VM MCP | 선택 | 기본 `https://github.com/zixuantemp/flarevm-mcp` 를 WSL `kali-linux` 에 설치. 다른 배포판이면 `-WslDistro` |
 | 증거 폴더 | 선택 | 포렌식 MCP 가 읽을 VM 안 경로, 기본 `E:\evidence` |
 | Volatility 심볼 | 선택 | 약 1GB. 메모리 분석을 안 하면 `-SkipSymbols` |
 | x64dbg MCP | 선택 | 기본 설치. 원치 않으면 `-SkipX64dbg` |
@@ -43,7 +44,7 @@ VM 네트워크는 설치 중 NAT 여야 하지만, 스크립트가 자동으로
 1. 저장소가 없으면 먼저 받게 한다: `git clone https://github.com/tutekdns/MY_MCP.git` → `cd MY_MCP`
 2. 받은 값으로 명령을 만든다. 경로는 **작은따옴표**로 감싼다(`$` 가 들어간 경로 보호).
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX 경로>' -GuestUser '<VM 계정>' [-IdaDir '<IDA 경로>'] [-FlareVmMcpRepo '<git 주소>'] [-EvidenceRoots '<증거 폴더>'] [-SkipSymbols] [-SkipX64dbg]
+   powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX 경로>' -GuestUser '<VM 계정>' [-IdaDir '<IDA 경로>'] [-WslDistro '<배포판>'] [-EvidenceRoots '<증거 폴더>'] [-SkipSymbols] [-SkipX64dbg] [-SkipFlareVmMcp]
    ```
 3. 실행 방법을 고른다.
    * 이 세션에 Windows 호스트의 셸이 있으면(Claude Code on Windows 등): 명령을 보여주고 **확인을 받은 뒤**
@@ -59,8 +60,9 @@ VM 네트워크는 설치 중 NAT 여야 하지만, 스크립트가 자동으로
 
 1. 사용자가 출력 마지막 부분(`[ 6]` 이후 OK/!! 줄)을 붙여 주면 실패·건너뜀 항목을 설명하고 해결책을 안내한다.
    VM 쪽 상세 결과는 VM 안 `C:\dfir\install_summary.json`, 로그는 `C:\dfir\*.log`.
-2. Claude Desktop 을 다시 시작하라고 안내한다. 등록되는 MCP: `dfir-orchestrator`, `vm-rea`, `vm-win-forensics`,
-   `vm-ida`(IDA 있을 때), `vm-x64dbg`, FLARE-VM server MCP(저장소를 준 경우).
+2. Claude Desktop 을 다시 시작하라고 안내한다. 등록되는 MCP: `flarevm-mcp`(WSL), `dfir-orchestrator`, `vm-rea`,
+   `vm-win-forensics`, `vm-ida`(IDA 있을 때), `vm-x64dbg`. FLARE-VM MCP 로 샘플을 VM 에 넣으려면 호스트
+   `바탕화면\flarevm_upload` 에 두라고 알려 준다.
 3. 분석은 `/dfir-orchestration` 으로 시작한다.
 
 ## 원칙

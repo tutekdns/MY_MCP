@@ -114,11 +114,27 @@ if ($IdaDir) {
     & $py -m pip install --quiet $idalibPy
     & $py (Join-Path $idalibPy "py-activate-idalib.py") -d $IdaDir
     if (-not (Get-Command idalib-mcp -ErrorAction SilentlyContinue)) { throw "idalib-mcp not on PATH after install" }
-    "installed (idalib from $IdaDir)"
+    # GUI plugin (JSON-RPC on 127.0.0.1:13337 while IDA runs) — used by FLARE-VM MCP's ida_* tools
+    & ida-pro-mcp --install 2>&1 | Out-File (Join-Path $Root "ida_plugin_install.log") -Encoding utf8
+    "installed (headless idalib from $IdaDir + GUI plugin for FLARE-VM MCP)"
   }
 } else {
   $summary.ida_pro_mcp = @{ status = "skipped"; detail = "IDA Pro is not installed in the VM" }
   Log "== ida_pro_mcp skipped (IDA Pro not installed)"
+}
+
+# ------------------------------------------------------------------ SMB share for FLARE-VM MCP
+# FLARE-VM MCP (on the host, WSL) moves files > 8 KB through \\<VM>\KaliShare  →  C:\Share
+Step "smb_share" {
+  New-Item -ItemType Directory -Force -Path "C:\Share" | Out-Null
+  if (-not (Get-SmbShare -Name "KaliShare" -ErrorAction SilentlyContinue)) {
+    New-SmbShare -Name "KaliShare" -Path "C:\Share" -FullAccess $AnalysisUser | Out-Null
+  }
+  $acl = Get-Acl "C:\Share"
+  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($AnalysisUser, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+  Set-Acl "C:\Share" $acl
+  New-Item -ItemType Directory -Force -Path "C:\temp" | Out-Null      # FLAREVM_REMOTE_TEMP default
+  "\\$env:COMPUTERNAME\KaliShare → C:\Share ($AnalysisUser)"
 }
 
 # ------------------------------------------------------------------ x64dbg MCP

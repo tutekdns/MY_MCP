@@ -6,6 +6,8 @@
     * VMware Workstation on the host, a Windows 10/11 VM with VMware Tools, VM network = NAT
     * In the VM: Windows Defender + Tamper Protection OFF (FLARE-VM requirement)
     * In the VM: IDA Pro installed (optional — without it the IDA Pro MCP step is skipped)
+    * On the host: WSL with the Kali distro installed and launched once (user created) —
+      FLARE-VM MCP is a Linux server (WinRM + smbclient) and runs there
 
   What it does
      1  prerequisites (admin, vmrun, VMware Tools running, NAT, Python/Git/Node on the host)
@@ -16,8 +18,8 @@
      6  Node 22 · REA · forensic tools + win-forensics MCP · IDA Pro MCP · x64dbg MCP · MCP hub
      7  switch the VM to Host-only, lock firewall to the host, FakeNet exceptions, start the hub
      8  snapshot "dfir-ready"
-     9  host: FLARE-VM server MCP (from -FlareVmMcpRepo), Claude Desktop / Claude Code
-        registration, orchestrator plugin, agent tool lists
+     9  host: FLARE-VM MCP (zixuantemp/flarevm-mcp) inside WSL Kali, Claude Desktop / Claude
+        Code registration, orchestrator plugin, agent tool lists
     10  verify
 
 .EXAMPLE
@@ -35,7 +37,8 @@ param(
   [Parameter(Mandatory = $true)][string]$VmxPath,
   [Parameter(Mandatory = $true)][string]$GuestUser,
   [string]$IdaDir = "",                    # IDA install folder inside the VM (auto-detected)
-  [string]$FlareVmMcpRepo = "",            # git URL of the FLARE-VM server MCP for the host
+  [string]$FlareVmMcpRepo = "https://github.com/zixuantemp/flarevm-mcp",
+  [string]$WslDistro = "kali-linux",       # WSL distro that runs FLARE-VM MCP
   [string]$FlareVmConfig = "",             # optional FLARE-VM config.xml (path in VM or URL)
   [string]$EvidenceRoots = "E:\evidence",
   [int]$HubPort = 8090,
@@ -45,6 +48,7 @@ param(
   [switch]$SkipSymbols,
   [switch]$SkipX64dbg,
   [switch]$SkipHost,
+  [switch]$SkipFlareVmMcp,                 # do not install FLARE-VM MCP in WSL
   [switch]$NoSnapshot,
   [switch]$KeepNat                         # leave the VM on NAT (not recommended)
 )
@@ -166,6 +170,14 @@ foreach ($t in @(@{ c = 'python'; id = 'Python.Python.3.12' }, @{ c = 'git'; id 
   }
   Ok "$($t.c): $((Get-Command $t.c).Source)"
 }
+if (-not $SkipHost -and -not $SkipFlareVmMcp) {
+  $distros = (& wsl.exe -l -q 2>$null) -replace "`0", '' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+  if ($distros -notcontains $WslDistro) {
+    throw ("WSL distro '$WslDistro' is not installed. Run:  wsl --install -d $WslDistro  — finish the first launch " +
+           "(create the Linux user), then re-run this script. (Or pass -SkipFlareVmMcp.)")
+  }
+  Ok "WSL: $WslDistro"
+}
 $nic = Get-VmxValue "ethernet0.connectionType"
 $script:Cred = Get-Credential -UserName $GuestUser -Message "VM account '$GuestUser' (used for this run only)"
 $script:GuestPw = $script:Cred.GetNetworkCredential().Password
@@ -277,7 +289,7 @@ $summary = Invoke-Command -Session $s -ScriptBlock {
   & "$setup\install_tools.ps1" @a *>&1 | Out-Null
   Get-Content 'C:\dfir\install_summary.json' -Raw | ConvertFrom-Json
 } -ArgumentList $GuestSetup, $ta, $SkipSymbols.IsPresent, $SkipX64dbg.IsPresent
-foreach ($k in 'node22', 'rea', 'win_forensics', 'ida_pro_mcp', 'x64dbg_mcp', 'hub', 'autologon') {
+foreach ($k in 'node22', 'rea', 'win_forensics', 'ida_pro_mcp', 'smb_share', 'x64dbg_mcp', 'hub', 'autologon') {
   $v = $summary.$k
   if (-not $v) { continue }
   switch ($v.status) { 'ok' { Ok "$k — $($v.detail)" } 'skipped' { Warn "$k skipped — $($v.detail)" } default { Warn "$k FAILED — $($v.detail)" } }
@@ -296,13 +308,17 @@ if (-not $KeepNat) {
   Invoke-Command -Session $s -ScriptBlock { param($setup, $h, $p) & "$setup\finalize_network.ps1" -HostIP $h -HubPort $p } -ArgumentList $GuestSetup, $hostIp, $HubPort
   Remove-PSSession $s
   Ok "VM $vmIp (Host-only) — reachable only from host $hostIp"
-} else { Step 7 "network (kept on NAT — not isolated!)"; Warn "the VM still has internet access" }
+} else { Step 7 "network (kept on NAT — not isolated!)"; Warn "the VM still has internet access"; $hostIp = Get-HostIPFor $vmIp }
 
 # ================================================================== 8. snapshot
 if (-not $NoSnapshot) {
-  Step 8 "snapshot 'dfir-ready'"
+  Step 8 "snapshots 'dfir-ready' and 'clean'"
   Vmrun snapshot $VmxPath "dfir-ready-$(Get-Date -Format yyyyMMdd-HHmm)" | Out-Null
-  Ok "snapshot taken"
+  # FLARE-VM MCP reverts to the snapshot named 'clean' (FLAREVM_CLEAN_SNAPSHOT) between detonations
+  while ((Vmrun listSnapshots $VmxPath) -contains 'clean') { Vmrun deleteSnapshot $VmxPath clean | Out-Null; if ($script:LastVmrun -ne 0) { break } }
+  Vmrun snapshot $VmxPath clean | Out-Null
+  if ($script:LastVmrun -ne 0) { Warn "could not create snapshot 'clean' — create it manually (FLARE-VM MCP needs it for revert)" }
+  else { Ok "snapshots taken ('clean' = revert point for FLARE-VM MCP)" }
 } else { Step 8 "snapshot (skipped)" }
 
 # ================================================================== 9. host side
@@ -323,24 +339,24 @@ if (-not $SkipHost) {
   }
 
   $flareName = "flarevm-mcp"
-  if ($FlareVmMcpRepo) {
-    $dst = Join-Path $env:USERPROFILE ("mcp-servers\" + [IO.Path]::GetFileNameWithoutExtension($FlareVmMcpRepo.TrimEnd('/')))
-    if (Test-Path (Join-Path $dst ".git")) { git -C $dst pull --ff-only | Out-Null } else { git clone $FlareVmMcpRepo $dst | Out-Null }
-    if (Test-Path (Join-Path $dst "requirements.txt")) { & $py -m pip install --quiet -r (Join-Path $dst "requirements.txt") }
-    elseif (Test-Path (Join-Path $dst "pyproject.toml")) { & $py -m pip install --quiet -e $dst }
-    if (Test-Path (Join-Path $dst "package.json")) { Push-Location $dst; npm install --silent | Out-Null; Pop-Location }
-    $example = Get-ChildItem $dst -Include '.mcp.json', 'mcp.json', 'claude_desktop_config*.json' -Recurse -Depth 1 -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($example) {
-      $ex = (Get-Content $example.FullName -Raw | ConvertFrom-Json).mcpServers
-      foreach ($p in $ex.PSObject.Properties) {
-        $flareName = $p.Name
-        $e = @{}; if ($p.Value.env) { $p.Value.env.PSObject.Properties | ForEach-Object { $e[$_.Name] = $_.Value } }
-        foreach ($k in @($e.Keys)) { if ($k -match 'HOST$|_IP$') { $e[$k] = $vmIp } elseif ($k -match 'USER') { $e[$k] = $GuestUser } }
-        $desktop[$p.Name] = @{ command = $p.Value.command; args = @($p.Value.args | ForEach-Object { $_ -replace '\$\{[^}]*ROOT\}', $dst }); env = $e }
-      }
-      Ok "FLARE-VM server MCP → $dst (registered from $($example.Name); set its password variable in the Claude config if it needs one)"
-    } else { Warn "FLARE-VM server MCP cloned to $dst, but it has no .mcp.json — register it manually" }
-  } else { Warn "-FlareVmMcpRepo not given — FLARE-VM server MCP not installed" }
+  if (-not $SkipFlareVmMcp) {
+    Info "FLARE-VM MCP → WSL $WslDistro"
+    & wsl.exe -d $WslDistro -u root -- bash -c "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq python3-venv python3-pip git smbclient >/dev/null"
+    if ($LASTEXITCODE -ne 0) { throw "apt-get in WSL failed (does $WslDistro have internet?)" }
+    $toWsl = { param($p) (& wsl.exe -d $WslDistro -- wslpath -a ($p -replace '\\', '/')).Trim() }
+    $sh = & $toWsl (Join-Path $Repo "host\flarevm_mcp_setup.sh")
+    $vmrunWsl = & $toWsl $VmrunPath
+    $profWsl = & $toWsl $env:USERPROFILE
+    $prevEnc = $OutputEncoding; $OutputEncoding = New-Object Text.UTF8Encoding($false)   # PS 5.1 pipes ASCII by default
+    $out = $script:GuestPw | & wsl.exe -d $WslDistro -- bash $sh $FlareVmMcpRepo $vmIp $GuestUser $VmxPath $vmrunWsl $hostIp $profWsl
+    $OutputEncoding = $prevEnc
+    if ($LASTEXITCODE -ne 0) { throw "FLARE-VM MCP setup in WSL failed:`n$($out -join "`n")" }
+    $cmdLine = ($out | Where-Object { $_ -like 'COMMAND=*' } | Select-Object -Last 1) -replace '^COMMAND=', ''
+    if (-not $cmdLine) { throw "FLARE-VM MCP setup did not report its command" }
+    $desktop[$flareName] = @{ command = "wsl.exe"; args = @("-d", $WslDistro, "--", $cmdLine) }
+    Ok "FLARE-VM MCP installed in WSL ($cmdLine); config ~/flarevm-mcp/.env (chmod 600)"
+    Info "upload folder (host → VM): $env:USERPROFILE\Desktop\flarevm_upload   download: $env:USERPROFILE\Desktop\flarevm_analysis"
+  } else { Warn "-SkipFlareVmMcp — FLARE-VM MCP not installed" }
 
   Merge-McpServers (Join-Path $env:APPDATA "Claude\claude_desktop_config.json") $desktop
   Ok "Claude Desktop config updated ($($desktop.Keys -join ', ')) — restart Claude Desktop"
@@ -349,7 +365,11 @@ if (-not $SkipHost) {
       & claude mcp remove --scope user "vm-$n" 2>$null | Out-Null
       & claude mcp add --scope user --transport sse "vm-$n" "http://${vmIp}:$HubPort/servers/$n/sse" | Out-Null
     }
-    Ok "Claude Code: registered $(@($hubServers | ForEach-Object { "vm-$_" }) -join ', ')"
+    if ($desktop.Contains($flareName)) {
+      & claude mcp remove --scope user $flareName 2>$null | Out-Null
+      & claude mcp add --scope user $flareName -- wsl.exe -d $WslDistro -- $desktop[$flareName].args[-1] | Out-Null
+    }
+    Ok "Claude Code: registered $(@($hubServers | ForEach-Object { "vm-$_" }) -join ', ')$(if ($desktop.Contains($flareName)) { ", $flareName" })"
   }
   & $py (Join-Path $pluginDir "scripts\gen_agents.py") --manual --forensics "vm-win-forensics" --rea "vm-rea" --flarevm $flareName | Out-Null
   Ok "agent tool lists regenerated"

@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
   Runs INSIDE the VM over WinRM after install.ps1 switched the VM to Host-only networking.
-  Narrows every inbound rule to the host's address on that network, adds FakeNet exceptions so
+  Narrows every inbound rule (WinRM 5985, SMB 445, MCP hub) to the host's address on that network, adds FakeNet exceptions so
   the host keeps reaching the VM while FakeNet diverts traffic, and restarts the MCP hub.
 #>
 param(
@@ -11,7 +11,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-foreach ($r in @(@{ n = "dfir-winrm"; p = 5985 }, @{ n = "dfir-mcp-hub"; p = $HubPort })) {
+# WinRM + SMB are used by FLARE-VM MCP on the host (WSL traffic leaves through the host's VMnet IP)
+foreach ($r in @(@{ n = "dfir-winrm"; p = 5985 }, @{ n = "dfir-smb"; p = 445 }, @{ n = "dfir-mcp-hub"; p = $HubPort })) {
   Get-NetFirewallRule -DisplayName $r.n -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   New-NetFirewallRule -DisplayName $r.n -Direction Inbound -Protocol TCP -LocalPort $r.p `
     -RemoteAddress $HostIP -Action Allow -Profile Any | Out-Null

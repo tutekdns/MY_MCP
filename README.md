@@ -101,7 +101,7 @@ dfir-orchestrator/
 깨끗한 호스트와 깨끗한 Windows VM 에서 시작한다고 가정한다. **사용자가 미리 해 둘 준비**를 마친 뒤,
 **설치 명령 하나**(또는 Claude 에게 요청)로 아래가 모두 끝난다.
 
-* **호스트** — FLARE-VM server MCP, 오케스트레이터 플러그인, Claude Desktop(·Claude Code) MCP 등록
+* **호스트** — [FLARE-VM MCP](https://github.com/zixuantemp/flarevm-mcp)(WSL Kali 안), 오케스트레이터 플러그인, Claude Desktop(·Claude Code) MCP 등록
 * **VM** — FLARE-VM → REA → 포렌식 도구 + 포렌식 MCP → IDA Pro MCP → x64dbg MCP → MCP 허브,
   끝나면 Host-only 로 격리하고 스냅샷
 
@@ -116,7 +116,7 @@ dfir-orchestrator/
 | 5 | VM 에 **IDA Pro 설치** | 선택 | 설치되어 있으면 IDA Pro MCP 를 설치하고 REA 의 분석 엔진으로 쓴다. **미설치면 IDA Pro MCP 설치를 건너뛴다** (REA 의 네이티브 바이너리 분석은 제한됨) |
 | 6 | VMware 에 **Host-only 네트워크(VMnet1)** 존재 확인 | 필수 | 가상 네트워크 편집기. VM 네트워크 종류는 바꿀 필요 없다 — 설치 중엔 스크립트가 NAT 로 바꾸고 끝나면 Host-only 로 전환 |
 | 7 | 호스트 **관리자 PowerShell** | 필수 | Python · Git · Node.js 가 없으면 winget 으로 자동 설치 |
-| 8 | **FLARE-VM server MCP** 저장소 주소 | 선택 | 호스트에 설치할 FLARE-VM MCP 의 git 주소. 없으면 그 단계만 건너뛴다 |
+| 8 | 호스트에 **WSL + Kali** 설치 후 **한 번 실행**(리눅스 사용자 만들기) | 필수 | `wsl --install -d kali-linux`. FLARE-VM MCP 는 리눅스용(WinRM + smbclient)이라 WSL Kali 안에 설치된다. 처음 실행 때 사용자 생성이 필요해 자동화하지 않는다. 쓰지 않으려면 `-SkipFlareVmMcp` |
 
 ### 설치 방법 1 — Claude 에게 요청 (값을 물어보며 진행)
 
@@ -143,7 +143,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX Path>' -Gu
 | `<VMX Path>` | 분석 VM 의 `.vmx` 파일 전체 경로 (작은따옴표로 감싸기 — `$` 가 들어간 경로도 안전) |
 | `<VM 계정>` | VM 의 로컬 관리자 계정 이름 (비밀번호는 실행 중 창에서 입력, 저장 안 함) |
 | `-IdaDir '<IDA 경로>'` | VM 안 IDA 설치 폴더. 생략하면 자동 탐색, 없으면 IDA Pro MCP 건너뜀 |
-| `-FlareVmMcpRepo '<git 주소>'` | 호스트에 설치할 FLARE-VM server MCP 저장소 |
+| `-FlareVmMcpRepo '<git 주소>'` | FLARE-VM MCP 저장소 (기본 `https://github.com/zixuantemp/flarevm-mcp`) |
+| `-WslDistro '<이름>'` | FLARE-VM MCP 를 설치할 WSL 배포판 (기본 `kali-linux`) |
+| `-SkipFlareVmMcp` | FLARE-VM MCP 설치 생략 |
 | `-EvidenceRoots '<경로>'` | 포렌식 MCP 가 읽을 VM 안 증거 폴더 (기본 `E:\evidence`) |
 | `-SkipSymbols` | Volatility 심볼 팩(약 1GB) 생략 — 메모리 분석을 안 할 때 |
 | `-SkipX64dbg` | x64dbg MCP 생략 |
@@ -159,17 +161,21 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -VmxPath '<VMX Path>' -Gu
 | 3 | VMware Tools 로 VM 안에서 **WinRM 활성화** — 필요하면 VM 화면에 관리자 승인(UAC) 창 1회 |
 | 4 | 설치 스크립트를 VM 으로 복사 (이후 모든 작업은 WinRM 관리자 세션) |
 | 5 | **FLARE-VM 무인 설치** — 공식 설치 스크립트, 재부팅 자동 이어서, 보통 수 시간. 이미 설치돼 있으면 건너뜀 |
-| 6 | **Node 22**(REA 전용, FLARE-VM 의 Node 23 과 별도) → **REA** → **포렌식 도구 + 포렌식 MCP** → **IDA Pro MCP**(IDA 있을 때) → **x64dbg MCP** → **MCP 허브**(포트 8090 하나) |
-| 7 | VM 네트워크를 **Host-only 로 전환**, 방화벽을 호스트 IP 만 허용, FakeNet 예외(445·5985·8090), 허브 시작 |
-| 8 | 스냅샷 `dfir-ready` |
-| 9 | 호스트: FLARE-VM server MCP 설치, Claude Desktop 설정에 MCP 등록(기존 설정 백업), 오케스트레이터 플러그인, 에이전트 도구 목록 재생성 |
+| 6 | **Node 22**(REA 전용, FLARE-VM 의 Node 23 과 별도) → **REA** → **포렌식 도구 + 포렌식 MCP** → **IDA Pro MCP**(IDA 있을 때, FLARE-VM MCP 의 IDA 도구용 플러그인 포함) → FLARE-VM MCP 파일 전송용 **SMB 공유**(`KaliShare` → `C:\Share`) → **x64dbg MCP** → **MCP 허브**(포트 8090 하나) |
+| 7 | VM 네트워크를 **Host-only 로 전환**, 방화벽(WinRM 5985 · SMB 445 · 허브 8090)을 호스트 IP 만 허용, FakeNet 예외, 허브 시작 |
+| 8 | 스냅샷 `dfir-ready` 와 `clean` (FLARE-VM MCP 가 샘플 실행 사이에 되돌리는 지점) |
+| 9 | 호스트: **FLARE-VM MCP 를 WSL Kali 에 설치**(VM IP·계정·스냅샷 명령까지 `.env` 자동 작성), Claude Desktop 설정에 MCP 등록(기존 설정 백업), 오케스트레이터 플러그인, 에이전트 도구 목록 재생성 |
 | 10 | MCP 허브 응답 확인 |
 
 다시 실행해도 안전하다 — 끝난 단계(FLARE-VM, Node 22, 도구)는 감지해서 건너뛴다.
 VM 쪽 결과는 VM 안 `C:\dfir\install_summary.json`, 로그는 `C:\dfir\*.log` 에 남는다.
 
-**등록되는 MCP** (Claude Desktop 재시작 후): `dfir-orchestrator`, `vm-rea`, `vm-win-forensics`, `vm-ida`(IDA 있을 때),
-`vm-x64dbg`, FLARE-VM server MCP(저장소를 준 경우). VM 의 MCP 들은 허브 하나(`http://<VM IP>:8090/servers/<이름>/sse`)를 통해 연결된다.
+**등록되는 MCP** (Claude Desktop 재시작 후): `flarevm-mcp`(WSL), `dfir-orchestrator`, `vm-rea`, `vm-win-forensics`,
+`vm-ida`(IDA 있을 때), `vm-x64dbg`. VM 의 MCP 들은 허브 하나(`http://<VM IP>:8090/servers/<이름>/sse`)를 통해 연결된다.
+
+**FLARE-VM MCP 파일 전송 폴더** — 호스트 → VM 업로드는 `바탕화면\flarevm_upload`, VM → 호스트 다운로드는
+`바탕화면\flarevm_analysis` 에 둔다(이 밖의 경로는 FLARE-VM MCP 가 거부). 설정 파일은 WSL 의 `~/flarevm-mcp/.env`
+(VM 비밀번호 포함, 권한 600 — WSL 에는 키링이 없어 FLARE-VM MCP 가 이 파일에서 읽는다).
 
 ### 알아 둘 점
 
@@ -178,6 +184,8 @@ VM 쪽 결과는 VM 안 `C:\dfir\install_summary.json`, 로그는 `C:\dfir\*.log
 * REA 는 Node 22.19 이상이 필요하고(23·25 미지원), Windows 에서는 일부 기능(Hopper, Linux 전용 분석기)이 동작하지 않는다.
   설치 후 `C:\dfir\rea_doctor.json` 으로 사용 가능 기능을 확인한다.
 * MCP 허브는 VM 분석 계정이 로그인해 있을 때 실행된다(x64dbg 화면이 필요해서). 설치 중 자동 로그인을 설정한다.
+* FLARE-VM MCP 의 IDA 도구는 IDA 가 GUI 로 떠 있을 때 동작한다(`ida_launch_and_wait` 로 띄움). IDA 9 는 실행 파일이
+  `ida.exe` 이므로 케이스 제약 `tool_paths.ida` 에 경로를 넣어 두면 에이전트가 그 경로로 띄운다.
 * 수동 설치·기존 VM 에 붙이는 방법은 `vm-mcp/win-forensics-mcp/README.md` 와 아래 "플러그인만 설치" 참고.
 
 ### 플러그인만 설치 (분석 환경이 이미 있을 때)

@@ -1,0 +1,6 @@
+# shell scripts run inside WSL — must keep LF even when cloned on Windows
+*.sh text eol=lf
+*.ps1 text
+*.py text
+*.ttf binary
+*.pdf binary
