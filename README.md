@@ -97,7 +97,7 @@ dfir-orchestrator/
 ## 설치
 
 **원샷 설치 (권장)** — 호스트에서 한 번 실행하면 호스트와 지정한 VM 설정이 모두 끝난다.
-VMware 네트워크(VM 에 Host-only 어댑터)만 미리 설정해 두면 된다.
+VMware 네트워크(VM 에 Host-only 어댑터)만 미리 설정해 두면 된다. 호스트 TrustedHosts 에 VM IP 를 넣어야 하는 첫 실행은 **관리자 PowerShell** 에서 실행한다.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
@@ -107,11 +107,11 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1 `
 
 | 단계 | 내용 |
 |---|---|
-| 1 | 사전 확인: Claude Code, Python, vmrun, VM 실행 여부, 호스트 전용망 주소, VM 계정(비밀번호는 저장 안 함) |
-| 2 | `-Snapshot` 시 변경 전 VM 스냅샷 |
+| 1 | 사전 확인: Claude Code, Python, 호스트 전용망 주소, VM 계정(비밀번호는 저장 안 함), **WinRM 연결 · 호스트 TrustedHosts 에 VM IP 추가 · 원격 세션 관리자 권한 확인** |
+| 2 | `-Snapshot` 시 변경 전 VM 스냅샷 (vmrun 은 이 용도로만 사용) |
 | 3 | 오프라인 번들 다운로드 (`vm-mcp/win-forensics-mcp/fetch_on_host.ps1`) |
-| 4 | VM 으로 복사 — WinRM (없으면 vmrun / VMware Tools) |
-| 5 | VM 안에서 설치 — 포렌식 도구·방화벽(호스트 IP만)·FakeNet 예외(445·5985·8091)·자동 시작 |
+| 4 | VM 으로 복사 — **WinRM 만 사용** (연결 불가 시 원인과 함께 중단, 다른 방법으로 우회하지 않음) |
+| 5 | VM 안에서 WinRM 관리자 세션으로 설치 — 포렌식 도구·방화벽(호스트 IP만)·FakeNet 예외(445·5985·8091)·자동 시작 |
 | 6 | 호스트: 플러그인을 `~/.claude/skills/dfir-orchestrator` 에 설치, Python 의존성, `win-forensics` MCP 등록, 에이전트 재생성, (`-ApplyPermissions`) 권한 병합 |
 | 7 | VM 엔드포인트 응답 확인, `claude mcp list` |
 

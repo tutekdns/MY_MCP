@@ -5,12 +5,13 @@
 
   You configure VMware networking yourself (Host-only adapter for the VM). Everything else:
 
-    1. checks prerequisites (Claude Code, Python, VMware vmrun, VM reachability)
-    2. optional VM snapshot before changes            (-Snapshot)
+    1. checks prerequisites (Claude Code, Python, WinRM to the VM incl. TrustedHosts and an
+       elevated remote session; vmrun only for snapshots)
+    2. optional VM snapshot before changes            (-Snapshot, via vmrun)
     3. downloads the offline bundle on the host       (fetch_on_host.ps1)
-    4. copies the bundle into the VM                  (WinRM, or vmrun via VMware Tools)
-    5. runs install_in_vm.ps1 inside the VM (elevated) — tools, firewall rule bound to the
-       host-only IP, FakeNet exceptions, auto-start scheduled task
+    4. copies the bundle into the VM                  (WinRM PSSession only)
+    5. runs install_in_vm.ps1 inside the VM over WinRM (elevated) — tools, firewall rule bound
+       to the host-only IP, FakeNet exceptions, auto-start scheduled task
     6. host side: installs the plugin under ~/.claude/skills, Python deps for the orchestrator,
        registers win-forensics in Claude Code, regenerates agent tool lists
     7. verifies the VM endpoint answers
@@ -22,8 +23,10 @@
 
 .NOTES
   The guest password is asked once (Get-Credential) and never written to disk.
-  With -Transport Vmrun the password is passed to vmrun.exe on its command line (VMware's
-  interface), so it is briefly visible to local processes on the host.
+  VM-side installation is done ONLY over WinRM (the same channel FlareVM MCP uses), because a
+  WinRM session for a local admin with LocalAccountTokenFilterPolicy=1 runs elevated — needed
+  for the firewall rule and the scheduled task. If WinRM is not usable the script stops and
+  says why; it never falls back to another transport.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$VmxPath,
@@ -35,8 +38,7 @@ param(
   [string]$EvidenceRoots = "E:\evidence",
   [string]$FakeNetIni = "C:\Tools\fakenet\fakenet3.5\configs\default.ini",
   [string]$BundleDir = "$env:USERPROFILE\dfir_bundle",
-  [ValidateSet("Auto", "WinRM", "Vmrun")][string]$Transport = "Auto",
-  [string]$VmrunPath = "",
+  [string]$VmrunPath = "",                   # only for -Snapshot / VM running check
   [string]$ServerName = "win-forensics",
   [switch]$Snapshot,
   [switch]$SkipDownload,                     # reuse an existing -BundleDir
@@ -59,7 +61,7 @@ if (-not $VmrunPath) {
   $VmrunPath = @("${env:ProgramFiles(x86)}\VMware\VMware Workstation\vmrun.exe",
                  "$env:ProgramFiles\VMware\VMware Workstation\vmrun.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-if ($VmrunPath) { Ok "vmrun: $VmrunPath" } else { Warn "vmrun.exe not found (snapshot / vmrun transport unavailable)" }
+if ($VmrunPath) { Ok "vmrun: $VmrunPath (snapshots only)" } else { Warn "vmrun.exe not found — -Snapshot unavailable" }
 $py = Get-Command python -ErrorAction SilentlyContinue
 if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
 if (-not $py) { throw "Python 3.10+ is required on the host (downloads wheels, runs the orchestrator)" }
@@ -81,12 +83,27 @@ if ($VmrunPath) {
 }
 $cred = Get-Credential -UserName $GuestUser -Message "Guest (VM) account for $VmIP — used for this run only"
 
-$useWinRM = $false
-if ($Transport -ne "Vmrun") {
-  try { Test-WSMan -ComputerName $VmIP -ErrorAction Stop | Out-Null; $useWinRM = $true; Ok "WinRM reachable" }
-  catch { if ($Transport -eq "WinRM") { throw "WinRM not reachable on ${VmIP}: $_" } else { Warn "WinRM not reachable — using vmrun" } }
+# WinRM is the only VM transport. Client side: the VM IP must be trusted (NTLM to an IP address).
+try { Test-WSMan -ComputerName $VmIP -ErrorAction Stop | Out-Null; Ok "WinRM service answers on ${VmIP}:5985" }
+catch { throw "WinRM not reachable on ${VmIP}:5985 — check the VM is on the Host-only network and 'winrm quickconfig' was run in the VM. ($_)" }
+$trusted = (Get-Item WSMan:\localhost\Client\TrustedHosts).Value
+if ($trusted -ne '*' -and ($trusted -split '\s*,\s*') -notcontains $VmIP) {
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $isAdmin) { throw "$VmIP is not in this host's WinRM TrustedHosts. Re-run this script from an elevated PowerShell (it will add only $VmIP)." }
+  Set-Item WSMan:\localhost\Client\TrustedHosts -Value $VmIP -Concatenate -Force
+  Ok "added $VmIP to host WinRM TrustedHosts"
+} else { Ok "VM IP trusted by host WinRM client" }
+$probe = New-PSSession -ComputerName $VmIP -Credential $cred
+try {
+  $elev = Invoke-Command -Session $probe {
+    ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  }
+} finally { Remove-PSSession $probe }
+if (-not $elev) {
+  throw ("WinRM session for '$GuestUser' is not elevated. In the VM (as admin) run: " +
+         "Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System LocalAccountTokenFilterPolicy 1 -Type DWord")
 }
-if (-not $useWinRM -and -not $VmrunPath) { throw "neither WinRM nor vmrun is available" }
+Ok "WinRM session is elevated (admin)"
 
 # ------------------------------------------------------------------ 2. snapshot
 if ($Snapshot) {
@@ -112,43 +129,24 @@ foreach ($f in 'win_forensics_mcp.py', 'tools.example.json', 'install_in_vm.ps1'
 $guestBundle = Join-Path $GuestRoot "bundle"
 $installArgs = "-Bundle `"$guestBundle`" -Root `"$GuestRoot`" -BindIP $VmIP -HostIP $HostIP -Port $Port " +
                "-EvidenceRoots `"$EvidenceRoots`" -FakeNetIni `"$FakeNetIni`" -AutoStart"
-if ($useWinRM) {
-  Step 4 "copy bundle into VM (WinRM)"
-  $s = New-PSSession -ComputerName $VmIP -Credential $cred
-  try {
-    Invoke-Command -Session $s { param($d) New-Item -ItemType Directory -Force -Path $d | Out-Null } -ArgumentList $guestBundle
-    Copy-Item -Path (Join-Path $BundleDir '*') -Destination $guestBundle -ToSession $s -Recurse -Force
-    Ok "copied"
-    Step 5 "install inside VM (elevated)"
-    Invoke-Command -Session $s -ScriptBlock {
-      param($b, $a)
-      $p = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$b\install_in_vm.ps1`" $a" `
-             -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$b\install.log" -RedirectStandardError "$b\install.err"
-      Get-Content "$b\install.log" -Tail 25; if ((Get-Item "$b\install.err").Length) { Get-Content "$b\install.err" -Tail 15 }
-      $p.ExitCode
-    } -ArgumentList $guestBundle, $installArgs
-  } finally { Remove-PSSession $s }
-} else {
-  Step 4 "copy bundle into VM (vmrun / VMware Tools)"
-  $pw = $cred.GetNetworkCredential().Password
-  $vr = @('-T', 'ws', '-gu', $GuestUser, '-gp', $pw)
-  & $VmrunPath @vr createDirectoryInGuest $VmxPath $guestBundle 2>$null
-  Get-ChildItem $BundleDir -Recurse | ForEach-Object {
-    $rel = $_.FullName.Substring($BundleDir.Length).TrimStart('\')
-    $dst = Join-Path $guestBundle $rel
-    if ($_.PSIsContainer) { & $VmrunPath @vr createDirectoryInGuest $VmxPath $dst 2>$null }
-    else {
-      & $VmrunPath @vr copyFileFromHostToGuest $VmxPath $_.FullName $dst
-      if ($LASTEXITCODE -ne 0) { throw "copy failed: $rel" }
-    }
-  }
-  Ok "copied"
-  Step 5 "install inside VM"
-  & $VmrunPath @vr runProgramInGuest $VmxPath -activeWindow "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" `
-      "-NoProfile -ExecutionPolicy Bypass -File `"$guestBundle\install_in_vm.ps1`" $installArgs"
-  if ($LASTEXITCODE -ne 0) { Warn "installer returned $LASTEXITCODE — if it was an elevation (UAC) issue, re-run with -Transport WinRM or run install_in_vm.ps1 as Administrator in the VM" }
-  $pw = $null
-}
+Step 4 "copy bundle into VM (WinRM)"
+$s = New-PSSession -ComputerName $VmIP -Credential $cred
+try {
+  Invoke-Command -Session $s { param($d) New-Item -ItemType Directory -Force -Path $d | Out-Null } -ArgumentList $guestBundle
+  Copy-Item -Path (Join-Path $BundleDir '*') -Destination $guestBundle -ToSession $s -Recurse -Force
+  Ok "copied → $guestBundle"
+  Step 5 "install inside VM (WinRM, elevated)"
+  $rc = Invoke-Command -Session $s -ScriptBlock {
+    param($b, $a)
+    $p = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$b\install_in_vm.ps1`" $a" `
+           -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$b\install.log" -RedirectStandardError "$b\install.err"
+    Get-Content "$b\install.log" -Tail 25 | Write-Host
+    if ((Get-Item "$b\install.err").Length) { Get-Content "$b\install.err" -Tail 15 | Write-Host }
+    $p.ExitCode
+  } -ArgumentList $guestBundle, $installArgs
+  if ($rc -ne 0) { throw "install_in_vm.ps1 failed (exit $rc) — see $guestBundle\install.log / install.err in the VM" }
+  Ok "VM install finished"
+} finally { Remove-PSSession $s }
 
 # ------------------------------------------------------------------ 6. host side
 if (-not $SkipHost) {
