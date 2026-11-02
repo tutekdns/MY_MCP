@@ -69,6 +69,10 @@ Planner 가 `case_overview` 를 다시 읽는 라운드 루프로 대신한다.
   범위는 C2 에서 최종 페이로드를 받기 직전까지. 드롭 파일 전부 수집·분석 의뢰, 복호화 루틴 런타임 실측.
   필수 산출물: 프로세스 실행 그래프 · 실행 순서 타임라인 · 단계별 동작 요약.
 
+
+**동적 분석의 디버거 경로** — IDA 로 브레이크포인트 지점을 먼저 잡고, IDA 가 실패하면(미설치·플러그인 무응답·오류, 재시도 1회 후)
+그 사실을 기록한 뒤 **x64dbg 로 전환**해 같은 지점에서 레지스터·버퍼를 실측한다. 보고서 그림은 x64dbg CPU 창 캡처로 대신한다.
+x64dbg 도 안 되면 Frida 훅으로 확인한다.
 ## 구성
 
 ```
@@ -208,6 +212,7 @@ powershell -ExecutionPolicy Bypass -File .\install_orchestrator.ps1
 | `-FlareVmName '<이름>'` | 기존 FLARE-VM MCP 등록 이름 (기본 `flarevm-mcp`) |
 | `-ReaName '<이름>'` | 기존 REA MCP 등록 이름 (기본 `rea`) |
 | `-ForensicsName '<이름>'` | 포렌식 MCP 가 있으면 그 이름 (없으면 생략) |
+| `-X64dbgName '<이름>'` | 별도 x64dbg MCP 가 있으면 그 이름. 없어도 동적 분석은 FLARE-VM MCP 의 x64dbg 도구를 쓴다 |
 
 하는 일: 플러그인을 `%USERPROFILE%\.dfir-orchestrator\plugin` 에 복사하고 Python 패키지 설치 → 에이전트 도구 목록을 위 이름으로 생성 →
 Claude Desktop 설정에 `dfir-orchestrator` 추가(백업 남김) → `claude` CLI 가 있으면 Claude Code 에도 등록하고 에이전트 7개와 스킬을

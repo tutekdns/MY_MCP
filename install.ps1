@@ -408,11 +408,14 @@ if (-not $SkipHost) {
     }
     Ok "Claude Code: registered $(@($hubServers | ForEach-Object { "$vmPrefix$_" }) -join ', ')$(if ($desktop.Contains($flareName)) { ", $flareName" })"
   }
-  $genCmd = "python `"$(Join-Path $pluginDir 'scripts\gen_agents.py')`" --manual --forensics ${vmPrefix}win-forensics --rea ${vmPrefix}rea --flarevm $flareName"
+  $xdbgArg = if (@($hubServers) -contains "x64dbg") { "--x64dbg ${vmPrefix}x64dbg" } else { "" }
+  $genCmd = "python `"$(Join-Path $pluginDir 'scripts\gen_agents.py')`" --manual --forensics ${vmPrefix}win-forensics --rea ${vmPrefix}rea --flarevm $flareName $xdbgArg"
   if ($Name) {
     Info "agents keep pointing at the existing setup. To point them at '$Name': $genCmd"
   } else {
-    & $py (Join-Path $pluginDir "scripts\gen_agents.py") --manual --forensics "vm-win-forensics" --rea "vm-rea" --flarevm $flareName | Out-Null
+    $genArgs = @((Join-Path $pluginDir "scripts\gen_agents.py"), "--manual", "--forensics", "vm-win-forensics", "--rea", "vm-rea", "--flarevm", $flareName)
+    if (@($hubServers) -contains "x64dbg") { $genArgs += @("--x64dbg", "vm-x64dbg") }
+    & $py @genArgs | Out-Null
     Ok "agent tool lists regenerated"
   }
 } else { Step 9 "host side (skipped)" }

@@ -17,6 +17,7 @@ param(
   [string]$FlareVmName = "flarevm-mcp",   # name of your FLARE-VM MCP entry
   [string]$ReaName = "rea",               # name of your REA MCP entry
   [string]$ForensicsName = "",            # win-forensics MCP entry, if you have one (empty = none)
+  [string]$X64dbgName = "",               # standalone x64dbg MCP entry, if you have one (FLARE-VM MCP's x64dbg tools are always used)
   [switch]$SkipClaudeCode
 )
 $ErrorActionPreference = "Stop"
@@ -53,6 +54,7 @@ Get-ChildItem (Join-Path $dest "skills") -Recurse -Filter SKILL.md | ForEach-Obj
 
 $gen = @((Join-Path $dest "scripts\gen_agents.py"), "--manual", "--flarevm", $FlareVmName, "--rea", $ReaName)
 if ($ForensicsName) { $gen += @("--forensics", $ForensicsName) } else { $gen += "--no-forensics" }
+if ($X64dbgName) { $gen += @("--x64dbg", $X64dbgName) }
 & $py @gen | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "gen_agents.py failed" }
 Ok "agents → tools of '$FlareVmName', '$ReaName'$(if ($ForensicsName) { ", '$ForensicsName'" })"

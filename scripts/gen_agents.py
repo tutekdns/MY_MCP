@@ -40,7 +40,9 @@ FLARE = {
                 "behavioral_full", "monitor_network_realtime", "wireshark_capture", "list_processes",
                 "process_hacker_info", "injection_scan_all", "pe_sieve_scan", "hollows_hunter_scan",
                 "persistence_audit", "autoruns_analyze", "frida_list_processes", "frida_attach_pid",
-                "frida_spawn_and_attach", "frida_run_script", "x64dbg_load", "x64dbg_run_script",
+                "frida_spawn_and_attach", "frida_run_script", "ida_launch_and_wait", "ida_get_metadata",
+                "ida_list_functions", "ida_decompile_function", "ida_disassemble_function",
+                "x64dbg_load", "x64dbg_run_script",
                 "windbg_launch", "windbg_list_dumps", "windbg_analyze_dump", "windbg_run_cmd",
                 "read_file", "download_file", "get_file_hash", "take_screenshot"],
     "forensics": ["vm_health", "execute_powershell", "read_file", "download_file", "upload_file",
@@ -147,8 +149,10 @@ COMMON_WORKER_PROTOCOL = """
 """
 
 
-def tools(flare_key, rea_key, orch, extra, flarevm, rea, orch_srv, winfor=None):
+def tools(flare_key, rea_key, orch, extra, flarevm, rea, orch_srv, winfor=None, x64dbg=None):
     out = [f"mcp__{orch_srv}__{t}" for t in orch]
+    if x64dbg and flare_key == "dynamic":
+        out.append(f"mcp__{x64dbg}")  # every tool of the x64dbg MCP server (IDA fallback debugger)
     if winfor:
         out += [f"mcp__{winfor}__{t}" for t in WINFOR.get(flare_key, [])]
     out += [f"mcp__{flarevm}__{t}" for t in FLARE.get(flare_key, [])]
@@ -259,6 +263,25 @@ AGENTS = {
   `register_artifact(kind="diagram")` (보고서의 프로세스 트리 그림).
 * 실행 순서: 모든 사건을 UTC 로 `add_timeline_events` (출처 Sysmon 1/3/7/11/13, Procmon, FakeNet …).
 * 단계별로 "무슨 일이 일어나는가"를 1~N 단계로 요약한 fact (보고서 1장 Overview 의 ①~⑥ 단계 근거).
+
+**디버거 경로 — IDA 우선, 안 되면 x64dbg 로 전환 (필수)**
+런타임에서 키·버퍼·분기 값을 확인하거나 정적 분석이 찾은 함수 주소를 다룰 때 이 순서를 따른다.
+1. **IDA 먼저**: `ida_launch_and_wait`(`case_constraints.tool_paths.ida` 가 있으면 그 경로) → `ida_get_metadata` 로 이미지 베이스 확인 →
+   `ida_decompile_function` / `ida_disassemble_function` 으로 브레이크포인트를 걸 주소와 그 지점의 레지스터·인자 의미를 정한다.
+2. **IDA 실패 판정**: 도구 오류(IDA 미설치·경로 없음·플러그인 무응답·`WinError`·타임아웃)가 나면 `ida_launch_and_wait` 를
+   **한 번만** 다시 시도한다. 그래도 실패하면 IDA 는 이 intent 에서 더 쓰지 않는다. 오류 원문을 `log_trace` 에 남기고
+   fact "IDA 사용 불가: <오류>" 를 기록한다(보고서 '분석 환경·한계' 근거).
+3. **x64dbg 로 전환**: `x64dbg_load`(FLARE-VM MCP) 또는 x64dbg MCP 서버(도구 목록에 있으면)로 샘플을 **시작 지점에서 멈춘 상태**로 올린다.
+   * 주소는 정적 분석 fact 의 RVA 를 기준으로 실제 로드 베이스에 맞춰 다시 계산한다 (ASLR — 계산식을 fact 에 적는다).
+   * 브레이크포인트: 복호화 루틴 진입·반환, 주요 API(`VirtualAlloc`·`CreateProcessW`·`WriteProcessMemory`·`connect` 등).
+     `x64dbg_run_script` 로 BP 설정 → 실행 → 멈출 때마다 레지스터·인자·버퍼를 로그로 남기는 스크립트를 쓰고, 스크립트는 `register_artifact(kind="script")`.
+   * 복호화된 버퍼·주입 대상 메모리는 VM 안 파일로 덤프하고 해시를 남긴다(호스트로 옮기지 않는다).
+   * 보고서 그림: IDA Pseudocode 대신 **x64dbg CPU 창(디스어셈블리 + 레지스터 + 덤프)** 을 `take_screenshot` 해
+     `register_artifact(kind="screenshot", caption="<함수> — <확인 내용> (x64dbg)")`.
+4. x64dbg 도 쓸 수 없으면 Frida 훅(`frida_spawn_and_attach`)으로 같은 지점의 인자·반환값을 확인하고, 어느 도구로 확인했는지 fact 에 적는다.
+5. 디버거 실행도 샘플 실행이다 — 승인 게이트(공통 프로토콜 3번)를 거친 intent 안에서만 한다. `static_only` 케이스에서는 하지 않는다.
+6. 주입·할로잉이 의심되면 자식 프로세스가 끝나기 전에 `pe_sieve_scan` / `hollows_hunter_scan` 을 실행하거나 x64dbg 로
+   `CreateProcess*`(CREATE_SUSPENDED 플래그)·`NtUnmapViewOfSection`·`WriteProcessMemory`·`SetThreadContext`·`ResumeThread` 에서 멈춰 방식을 실측한다.
 
 재분석 (claim_intent 에 `previous_attempts` 가 있을 때)
 * Planner 가 이전 시도 결과를 대체(supersede)했다. 사용자가 스냅샷을 복원한 상태에서 **처음부터** 다시 수행한다.
@@ -395,6 +418,8 @@ def main():
     ap.add_argument("--forensics", default="win-forensics",
                     help="server name of win-forensics-mcp as registered on the host")
     ap.add_argument("--no-forensics", action="store_true", help="omit win-forensics-mcp tools")
+    ap.add_argument("--x64dbg", default=None,
+                    help="server name of a standalone x64dbg MCP (e.g. vm-x64dbg); FLARE-VM MCP's x64dbg tools are always included")
     a = ap.parse_args()
     if a.orch is None:
         a.orch = "dfir-orchestrator" if a.manual else "plugin_dfir-orchestrator_dfir-orchestrator"
@@ -402,7 +427,7 @@ def main():
     out_dir.mkdir(exist_ok=True)
     for name, spec in AGENTS.items():
         tl = tools(spec["flare"], spec["rea"], spec["orch"], spec["extra"], a.flarevm, a.rea, a.orch,
-                   None if a.no_forensics else a.forensics)
+                   None if a.no_forensics else a.forensics, a.x64dbg)
         body = spec["body"].strip() + "\n"
         if name not in ("dfir-judge", "dfir-reporter"):
             body += COMMON_WORKER_PROTOCOL
