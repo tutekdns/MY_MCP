@@ -194,16 +194,28 @@ Windows SMB 로 처리하는 `smbclient.exe` 를 가상환경에 넣어 준다. 
   `ida.exe` 이므로 케이스 제약 `tool_paths.ida` 에 경로를 넣어 두면 에이전트가 그 경로로 띄운다.
 * 수동 설치·기존 VM 에 붙이는 방법은 `vm-mcp/win-forensics-mcp/README.md` 와 아래 "플러그인만 설치" 참고.
 
-### 플러그인만 설치 (분석 환경이 이미 있을 때)
+### 오케스트레이터만 설치 (FLARE-VM MCP · REA 가 이미 있을 때)
 
-```bash
-claude --plugin-dir /path/to/MY_MCP                 # 한 세션만 시험
-claude plugin validate /path/to/MY_MCP
-# 계속 쓰기: ~/.claude/skills/ 아래에 두면 다음 세션부터 dfir-orchestrator@skills-dir 로 로드됨
-python scripts/gen_agents.py --flarevm <이름> --rea <이름> --forensics <이름>   # MCP 서버 이름이 다를 때
+VM 에는 아무것도 설치하지 않고, 기존 MCP 등록도 바꾸지 않는다. 호스트의 PowerShell(관리자 아니어도 됨)에서:
+
+```powershell
+git clone https://github.com/tutekdns/MY_MCP.git; cd MY_MCP        # 이미 받았으면 git pull
+powershell -ExecutionPolicy Bypass -File .\install_orchestrator.ps1
 ```
+
+| 옵션 | 넣을 값 |
+|---|---|
+| `-FlareVmName '<이름>'` | 기존 FLARE-VM MCP 등록 이름 (기본 `flarevm-mcp`) |
+| `-ReaName '<이름>'` | 기존 REA MCP 등록 이름 (기본 `rea`) |
+| `-ForensicsName '<이름>'` | 포렌식 MCP 가 있으면 그 이름 (없으면 생략) |
+
+하는 일: 플러그인을 `%USERPROFILE%\.dfir-orchestrator\plugin` 에 복사하고 Python 패키지 설치 → 에이전트 도구 목록을 위 이름으로 생성 →
+Claude Desktop 설정에 `dfir-orchestrator` 추가(백업 남김) → `claude` CLI 가 있으면 Claude Code 에도 등록하고 에이전트 7개와 스킬을
+`~/.claude` 에 복사, Claude Code 에 FLARE-VM MCP·REA 가 없으면 Claude Desktop 설정에서 가져온다. 케이스 DB 는
+`%USERPROFILE%\.dfir-orchestrator\orchestrator.db`. 끝나면 Claude Desktop 을 트레이에서 완전히 종료했다가 다시 실행한다.
+
 `settings/settings.example.json` 을 `.claude/settings.json` 에 병합하면 샘플 실행·PowerShell·Frida·디버거 같은 도구는
-서브에이전트가 호출해도 사람에게 승인을 묻는다. 케이스 DB 위치는 `DFIR_ORCH_DB` 환경 변수(기본 `./.dfir/orchestrator.db`).
+서브에이전트가 호출해도 사람에게 승인을 묻는다.
 
 ## 사용
 
